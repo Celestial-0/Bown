@@ -1,0 +1,104 @@
+---
+title: Package the Windows GPUI fixture
+description: Build the independent fixture, package its explicit files and check the extracted app separately.
+---
+
+## Before you start
+
+This example application lives in `examples/windows-gpui-fixture`, outside
+Bown's Cargo workspace. It has a separate lockfile and pins Rust `1.100.1` and
+registry GPUI `0.2.2`; building Bown itself does not build this application.
+You also need Windows x64, MSVC C++ tools and the Windows SDK shader/resource
+tools required by GPUI. Dependency provisioning may need network access.
+
+## 1. Build the fixture
+
+From the repository root, use PowerShell. Set `GPUI_FXC_PATH` to the SDK's x64
+`fxc.exe` location on your machine:
+
+```powershell
+$repository = (Get-Location).Path
+$fixture = Join-Path $repository 'examples/windows-gpui-fixture'
+Set-Location $fixture
+$env:GPUI_FXC_PATH = 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\fxc.exe'
+cargo build --release --locked --jobs 4
+if ($LASTEXITCODE -ne 0) { throw 'Fixture build failed.' }
+Set-Location $repository
+```
+
+Run Cargo from the fixture directory so its `.cargo/config.toml` applies. The
+executable is `target/x86_64-pc-windows-msvc/release/bown-gpui-fixture.exe`.
+It reads `resources/runtime-marker.svg` beside the executable before opening a
+window; there is no checkout, working-directory or embedded-resource fallback.
+
+## 2. Prepare explicit release inputs
+
+Keep the fixture's full notice bundle with the executable. Create a new local
+run directory and copy the files:
+
+```powershell
+$run = Join-Path $env:LOCALAPPDATA ('Temp/Bown GPUI ' + [Guid]::NewGuid().ToString('N'))
+$project = Join-Path $run 'Input'
+$candidate = Join-Path $run 'Candidate'
+$config = Join-Path $project 'bown-release.toml'
+New-Item -ItemType Directory -Path "$project/resources" | Out-Null
+$fixture = Join-Path (Get-Location) 'examples/windows-gpui-fixture'
+Copy-Item "$fixture/target/x86_64-pc-windows-msvc/release/bown-gpui-fixture.exe" $project
+Copy-Item "$fixture/resources/runtime-marker.svg" "$project/resources"
+Copy-Item "$fixture/LICENSE-MIT", "$fixture/LICENSE-APACHE", "$fixture/THIRD-PARTY-NOTICES.txt", "$fixture/RUST-THIRD-PARTY.html" $project
+bown init --config $config --name 'Bown GPUI fixture' --app-version 0.1.0 --executable bown-gpui-fixture.exe
+if ($LASTEXITCODE -ne 0) { throw 'Initialization failed.' }
+```
+
+Append these mappings to the generated TOML:
+
+```toml
+[[files]]
+source = "resources/runtime-marker.svg"
+destination = "resources/runtime-marker.svg"
+
+[[files]]
+source = "LICENSE-MIT"
+destination = "LICENSE-MIT"
+
+[[files]]
+source = "LICENSE-APACHE"
+destination = "LICENSE-APACHE"
+
+[[files]]
+source = "THIRD-PARTY-NOTICES.txt"
+destination = "THIRD-PARTY-NOTICES.txt"
+
+[[files]]
+source = "RUST-THIRD-PARTY.html"
+destination = "RUST-THIRD-PARTY.html"
+```
+
+The fixture's full notices are necessary inputs when redistributing it. See
+[Licenses and notices](/docs/reference/licenses); Bown does not generate or
+review an application's notice bundle for you.
+
+## 3. Package and verify
+
+```powershell
+bown package --config $config --output $candidate
+if ($LASTEXITCODE -ne 0) { throw 'Packaging failed.' }
+bown verify --inventory "$candidate/inventory.json"
+if ($LASTEXITCODE -ne 0) { throw 'Verification failed.' }
+```
+
+The candidate contains an unsigned ZIP and inventory. Verification checks the
+recorded bytes and does not run the fixture.
+
+## 4. Test the extracted app separately
+
+Extract the ZIP to a fresh directory outside the checkout and launch the
+executable from an unrelated working directory. Confirm it can read the
+external SVG; then move the extracted directory and repeat. This tests the
+application's runtime behavior separately from Bown's inventory check.
+
+On a Windows desktop with PowerShell 7, maintainers can run
+`just native-launch EXE WORKING_DIR NEW_EVIDENCE_DIR` from the repository root.
+This launches the executable. Use a trusted fixture, an existing unrelated
+working directory and a fresh evidence path. Review the captured window and
+launch record before drawing conclusions about rendering.

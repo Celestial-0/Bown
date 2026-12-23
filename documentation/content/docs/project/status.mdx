@@ -1,0 +1,50 @@
+---
+title: Current status
+description: Available local commands, supported inputs and the current Windows x64 limit.
+---
+
+## Available from source
+
+Bown `0.0.1` provides a CLI and a Rust library in one `bown` package. Both
+support local preparation and read-only verification of unsigned release
+candidates. No binary or crate has been published. Follow
+[Getting started](/docs/guides/getting-started) to install the CLI from source.
+
+The product workspace requires Rust 1.96.0 and Windows MSVC tools on Windows.
+Building Bown does not build the separately locked GPUI example.
+
+## Supported workflow
+
+- [bown init](/docs/reference/init) creates version-1 TOML configuration from explicit application details and a prebuilt executable.
+- [bown package](/docs/reference/package) accepts a Windows x64 PE32+ executable and explicitly declared resources, DLLs and notices. It creates a new directory containing unsigned `candidate.zip` and `inventory.json`.
+- [bown verify](/docs/reference/verify) compares archive and payload bytes against the supplied inventory without extraction or execution.
+
+The only supported target is `x86_64-pc-windows-msvc`. Every input file must
+be declared; Bown does not build applications or discover missing dependencies.
+See [configuration](/docs/reference/configuration) and
+[archive and inventory](/docs/reference/package-format) for the exact contract.
+
+After provisioning tools, dependencies and the CLI's Visual C++ runtime,
+commands operate locally without network requests. Existing configuration and
+candidate output cannot be overwritten. See
+[Filesystem and failure handling](/docs/reference/safety) for cleanup and retry
+behavior.
+
+## Integrity is not authentication
+
+Verification checks an archive against its supplied inventory. Both are
+unsigned and can be replaced together. A successful check does not establish
+publisher identity, runtime compatibility, installability or safety to execute.
+Extract and test the application separately on the environments you intend to
+support.
+
+## Not implemented
+
+Signing, installers, publishing, authenticated updates, CI, hosted services and
+other platform targets are not implemented. A GPUI component registry and an
+agent-generated UI runtime are exploratory directions, not available features.
+The [Roadmap](/docs/project/roadmap) describes possible next work without dates
+or release commitments.
+
+Fresh Bown validation belongs in [Validation records](/docs/validation). Any
+record applies only to the artifacts and environment it names.

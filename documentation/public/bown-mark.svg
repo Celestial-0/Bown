@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <title>Bown mark</title>
+  <path d="M3 3h2v30H3zM7 3h1v30H7zM11 3h4v30h-4zM18 3h2v30h-2zM23 3h1v30h-1zM27 3h4v30h-4z" fill="#000000"/>
+  <g fill="none" stroke="#000000" stroke-width="1.2">
+    <path d="M0 18C6 8 12 8 18 18s12 10 18 0"/>
+    <path d="M0 18c6 10 12 10 18 0S30 8 36 18"/>
+  </g>
+</svg>

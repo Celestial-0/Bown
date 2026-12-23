@@ -1,0 +1,4 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0; independently drawn for Bown. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <path fill="black" fill-rule="evenodd" d="M64 4 124 64 64 124 4 64Z M48 48V80H80V48Z"/>
+</svg>

@@ -1,0 +1,66 @@
+---
+title: bown package
+description: Prepare an unsigned ZIP and release inventory from a prebuilt app and declared runtime files.
+---
+
+## Usage
+
+```text
+bown package --config <FILE> --output <DIR>
+```
+
+```powershell
+bown package --config "project café/bown-release.toml" --output "candidate café"
+```
+
+Run this example from the parent of an existing `project café` directory containing `bown-release.toml`. Create the configuration with [bown init](/docs/reference/init), then declare the prebuilt executable and every required runtime file before packaging.
+
+## Required flags
+
+### `--config <FILE>`
+
+The existing versioned TOML configuration, relative to the process working directory or specified by an absolute path. Paths inside it resolve from that file's directory.
+
+### `--output <DIR>`
+
+A new candidate directory relative to the process working directory, or specified by an absolute path. Its parent must exist. The output cannot be inside the configuration/input directory, equal to it or contain it. Its final name follows the [Windows component rules](/docs/reference/configuration#rejected-path-forms).
+
+Both flags are required; neither has a default. There is no overwrite mode.
+
+## Inputs
+
+The configuration must name a prebuilt Windows x64 PE32+ executable image and list each additional resource, DLL or notice. The main executable cannot be a DLL. Other mappings transport exact bytes, including empty files.
+
+Bown does not build applications, discover or repair dependencies, infer notices, expand directories or globs, or search recursively. The [configuration reference](/docs/reference/configuration) describes fields, names and limits.
+
+## Output
+
+The fresh output directory contains exactly `candidate.zip` and `inventory.json`.
+The archive contains one stored regular-file entry per declared mapping. The
+separate inventory records the archive's final size and SHA-256, plus each
+payload's path, size and SHA-256. It also records `signed: false` and the Bown
+producer version (`0.0.1`).
+
+Equal inputs produce identical archive and inventory bytes with this implementation and dependency lock. The [package format](/docs/reference/package-format) defines ordering, timestamps, modes and the limits of that guarantee.
+
+## Staging and finalization
+
+Bown captures declared sources into private staging beside the output. It enforces byte limits while copying, then rechecks staged sizes and digests while assembling the ZIP. It moves the complete candidate to its final path with a same-volume Windows atomic move that refuses replacement.
+
+Staging can hold both payload copies and the archive. At the maximum payload size, allow roughly 8 GiB plus metadata. The 4 GiB payload limit is separate from scratch-disk usage.
+
+## Exit outcomes and recovery
+
+Success returns exit 0 and prints the application identity, target, ZIP path and inventory path. Missing or invalid arguments, validation errors, write failures and finalization failures return exit 2. `--help` prints command help and exits 0.
+
+Concurrent requests cannot overwrite another successful candidate. Bown preserves original inputs and existing output, and cleans only the current operation's staging. If cleanup also fails, the diagnostic includes both causes and the temporary location that may remain.
+
+Correct an invalid input or choose a fresh output path before retrying. Confirm that any named temporary location is unused before removing it.
+
+Use stable directories under your control. The [filesystem and cleanup limits](/docs/reference/safety) explain concurrent namespace changes, terminal-output failures and power-loss durability.
+
+## Offline use and evidence
+
+After provisioning, packaging uses local file, hashing and archive operations.
+It does not publish the candidate. See [Validation records](/docs/validation)
+for fresh checks against exact Bown artifacts.

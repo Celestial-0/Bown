@@ -1,0 +1,122 @@
+---
+title: Archive and inventory
+description: The version-1 ZIP layout, JSON inventory, deterministic bytes and verification limits.
+---
+
+## Candidate layout
+
+A successful package creates a new directory containing exactly `candidate.zip` and `inventory.json`. The inventory stays outside the ZIP so it can record the archive's final digest without a circular self-hash.
+
+## ZIP entries
+
+The ZIP contains one stored (uncompressed) regular-file entry per declared mapping, ordered by normalized destination in ascending ASCII byte order. Case is preserved. It has no directory entries.
+
+Every entry has DOS timestamp `1980-01-01 00:00:00` and Unix regular-file mode `0644`. Source timestamps and filesystem permissions are not inherited.
+
+## Filename representations and extra fields
+
+Verification requires identical canonical raw filenames in local and central ZIP
+headers. Each header may also contain one Info-ZIP Unicode Path field (`0x7075`),
+but it must use version 1, contain the correct CRC-32 of the raw filename, and
+encode that exact filename as UTF-8. A matching field may appear in either or
+both headers, with or without the UTF-8 filename flag. Different safe names,
+traversal names, invalid UTF-8, stale CRCs, unknown versions and duplicate Unicode
+Path fields fail verification. Alternate names are never normalized into acceptance.
+
+Every extra-field area must have complete header/length/body framing. The
+version-1 verifier supports these other field IDs:
+
+- ZIP64 sizes and offsets: `0x0001`.
+- NTFS and extended timestamps: `0x000a`, `0x5455`.
+- Info-ZIP Unix timestamps and ownership: `0x5855`, `0x7855`, `0x7875`.
+- Unicode comments and Java JAR markers: `0x6375`, `0xcafe`.
+- Data-stream/Android alignment and Open Packaging growth hints: `0xa11e`, `0xd935`, `0xa220`.
+
+ZIP64 values retain the existing size/offset and payload consistency checks.
+Other supported metadata values are not applied or validated; only their outer
+framing is checked. Local and central metadata need not be byte-identical.
+
+All other extra-field IDs are unsupported. This bounded ZIP contract does not
+ignore unknown extensions: some define other filename, encoding or link
+representations. Adding support requires checking those semantics first.
+Successful verification does not guarantee the behavior of an arbitrary extractor.
+
+## Directory and end records
+
+The central directory must immediately follow the complete, contiguous local
+records. Its declared offset, byte length and file count must describe the
+physical records exactly. Gaps, unreferenced bytes, repaired offsets and
+inconsistent counts fail verification, even when payload measurements match.
+
+Classic ZIP and ZIP64 end records are supported, including optional ZIP64 end
+records when classic fields still fit. Every non-sentinel classic value must
+agree with ZIP64. The directory, ZIP64 end record, locator and classic end record
+must be adjacent, and the locator must address the physical ZIP64 record.
+Multi-disk archives, overflow and out-of-bounds ranges are unsupported.
+Every central file header must also identify disk zero. A ZIP64 disk sentinel
+requires exactly one complete disk override, whose value must be zero.
+
+Entry and archive comments remain metadata. One correctly framed central-directory
+digital-signature record may follow the file records; its bytes count toward the
+directory extent. Bounded ZIP64 extensible-sector bytes may occur within the
+declared ZIP64 end-record length. These metadata bodies are not interpreted or
+authenticated and do not establish publisher identity.
+
+## Inventory fields
+
+The schema-version-1 JSON inventory requires these fields. Unknown fields fail validation, including unknown fields inside nested objects.
+
+- `schema_version`: integer `1`.
+- `application.name` and `application.version`: the application identity, using the [configuration rules](/docs/reference/configuration#application-and-target).
+- `target`: `"x86_64-pc-windows-msvc"`.
+- `artifact.kind`: `"zip"`.
+- `artifact.filename`: a distinct safe sibling filename. Packaging writes `"candidate.zip"`; verification uses the filename recorded here.
+- `artifact.size_bytes`: the nonzero final archive size as an unsigned integer.
+- `artifact.sha256`: the final archive's SHA-256 digest.
+- `artifact.signed`: `false`. A value of `true` is unsupported by this inventory contract.
+- `executable`: the exact, case-sensitive archive destination of one payload file.
+- `payload`: one record per mapped file, each containing `path`, unsigned integer `size_bytes` and `sha256`. Packaging writes these records in ascending ASCII path order.
+- `producer.name`: `"bown"`.
+- `producer.version`: the producer's SemVer version. Bown `0.0.1` writes `"0.0.1"`.
+
+Every SHA-256 value is exactly 64 lowercase hexadecimal characters. Payload paths follow the [archive-destination rules](/docs/reference/configuration#archive-destinations) and must be unique under ASCII case-insensitive comparison, without file/directory prefix conflicts. The payload must contain between 1 and 1,024 records. Empty additional files are valid.
+
+The producer serializes fields as UTF-8 pretty JSON without a trailing newline.
+The producer object must identify Bown, and unknown fields are rejected.
+Verification accepts valid JSON field or payload ordering; it does not require
+an inventory to match the producer's formatting.
+
+The inventory describes exactly the archive's regular-file payload. It contains no source-machine paths and is not an update feed.
+
+## Deterministic output
+
+With this implementation and dependency lock, equal staged bytes at the same
+destinations produce identical archive and inventory bytes if application
+identity, target and producer version also match. Mapping order and source
+timestamps do not change the result.
+
+This guarantee applies to archive construction. Application builds, future ZIP-library versions and future timestamped signatures can produce different bytes.
+
+Producer version changes affect inventory bytes even when the ZIP stays
+unchanged.
+
+## Read limits
+
+- Inventory: 1 MiB (1,048,576 bytes).
+- Archive entries: 1 to 1,024 regular files, matching the inventory payload exactly.
+- Each payload: at most 2 GiB (2,147,483,648 bytes).
+- Total uncompressed payload: at most 4 GiB (4,294,967,296 bytes).
+- ZIP file: at most 4 GiB plus 1 MiB for archive metadata (4,296,015,872 bytes).
+
+Verification streams payload bytes in fixed-size chunks and checks actual bytes against the limits. It rejects oversized or inconsistent input instead of relying on claimed sizes or allocating unbounded memory.
+
+## Integrity and trust
+
+[bown verify](/docs/reference/verify) checks the archive digest, physical ZIP structure and exact payload set against the supplied inventory. It reads without extracting or executing files.
+
+The fixed timestamps, `0644` permissions and sorted order above describe Bown's output. Verification checks supported regular-file types, physical consistency and recorded bytes. It does not require those exact timestamps, permission bits or entry order, and it does not repeat initialization's PE-structure check.
+
+The ZIP and inventory are unsigned and replaceable together. Matching digests establish recorded integrity; they do not establish publisher identity, portability, installability or safety to execute. Distributing both files through the same untrusted channel does not authenticate either one.
+
+Fresh local checks are recorded under [Validation records](/docs/validation).
+They do not establish native application launch or broad compatibility.

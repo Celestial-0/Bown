@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="184" height="40" viewBox="0 0 184 40" color="#000000" fill="none">
+  <title>Bown</title>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      :root { color: #ffffff; }
+    }
+  </style>
+  <g transform="translate(0 2)" fill="currentColor">
+    <path d="M3 3h2v30H3zM7 3h1v30H7zM11 3h4v30h-4zM18 3h2v30h-2zM23 3h1v30h-1zM27 3h4v30h-4z"/>
+    <path d="M0 18C6 8 12 8 18 18s12 10 18 0M0 18c6 10 12 10 18 0S30 8 36 18" fill="none" stroke="currentColor" stroke-width="1.2"/>
+  </g>
+  <text x="50" y="28" fill="currentColor" font-family="Open Sans, Arial, sans-serif" font-size="24" font-weight="600" letter-spacing="-1">Bown</text>
+</svg>

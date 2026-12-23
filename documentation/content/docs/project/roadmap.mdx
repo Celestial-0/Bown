@@ -1,0 +1,33 @@
+---
+title: Roadmap
+description: Possible work beyond Bown's current local Windows x64 workflow.
+---
+
+This page describes areas that may be explored beyond the
+[available workflow](/docs/project/status). There are no promised dates or
+release numbers. Every item needs a user-need check, a design, and separate
+acceptance criteria before implementation.
+
+## Broader GPUI tooling
+
+Learn which application and ecosystem tasks GPUI developers need help with
+before adding capabilities. Any new platform or artifact format needs explicit
+prerequisites and native acceptance evidence; Windows archive results do not
+establish support elsewhere.
+
+## Signing and distribution
+
+Signing, installers and publishing would each need a defined trust boundary,
+credential model, failure behavior and platform-specific evidence. None is
+available in the current CLI.
+
+## Updates and hosted workflows
+
+Authenticated updates need a separate trust design, including recovery and safe
+replacement behavior. A hosted signing or update service would require a
+justified user need and a documented credential and operational model.
+
+## Ecosystem directions
+
+A backend-aware GPUI component registry and a signed runtime for agent-generated
+UI are exploratory ideas. There is no implementation or launch commitment.

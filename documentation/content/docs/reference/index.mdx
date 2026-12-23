@@ -1,0 +1,19 @@
+---
+title: Reference
+description: Exact command syntax, configuration fields, artifact formats and failure behavior.
+---
+
+## Commands
+
+- [bown init](/docs/reference/init): create release configuration from explicit application details.
+- [bown package](/docs/reference/package): assemble the declared input into a new candidate directory.
+- [bown verify](/docs/reference/verify): check an archive against its supplied inventory without extraction or execution.
+
+For the complete sequence, use [Getting started](/docs/guides/getting-started).
+
+## Shared definitions
+
+- [Release configuration](/docs/reference/configuration): schema-1 TOML, source paths, archive destinations and input limits.
+- [Archive and inventory](/docs/reference/package-format): ZIP layout, metadata, deterministic bytes and JSON integrity records.
+- [Filesystem and failure handling](/docs/reference/safety): protected inputs, no-overwrite publication, cleanup and durability limits.
+- [Licenses](/docs/reference/licenses): Bown's source license and the notices to check for distributed inputs.

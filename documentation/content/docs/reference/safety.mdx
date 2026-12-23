@@ -1,0 +1,52 @@
+---
+title: Filesystem and failure handling
+description: Input protection, no-overwrite publication, cleanup diagnostics and durability limits.
+---
+
+## Filesystem checks
+
+Bown checks the configuration path and its root components, declared source components and output-parent components for symlinks or Windows reparse points before canonicalization. It checks opened inputs and staged files again. On Windows, opens reject a final-component reparse point and deny write/delete sharing while held.
+
+During packaging, Bown compares the archive stream with each staged size and digest before publication. These checks reduce substitution opportunities, but component checks and parent-directory opens are separate operations. The full mapping set is not an atomic filesystem snapshot.
+
+Use stable input and output directories under your control. Bown does not protect against a malicious concurrent input writer, hostile same-user staging mutation or namespace races.
+
+## Finalizing a new result
+
+Init serializes and syncs a complete TOML file in its private sibling staging directory, then publishes it with Windows atomic no-replace semantics. Package builds a complete candidate in its own private sibling directory and uses a same-volume atomic directory move that refuses replacement.
+
+Bown preserves existing configuration and output. Concurrent operations cannot overwrite the winner or remove another operation's staging material. Validation finishes before publication; original binaries and resources are not modified.
+
+Here, publication means committing local output at its final path. Bown does not publish a release to a distribution service.
+
+## Failure handling
+
+Before publication, a failed operation closes file handles and explicitly cleans its own temporary material. If cleanup also fails, the command returns exit 2. Its diagnostic reports the original failure, cleanup action, exact temporary location and operating-system cause.
+
+Temporary material may remain. A later best-effort cleanup attempt can still succeed. Remove only the named location after confirming no operation uses it. Bown does not scan a shared parent for files to delete.
+
+## Init succeeds with a cleanup warning
+
+After publishing the configuration, init removes its now-empty temporary wrapper. If removal fails, it prints the normal success message to stdout, exits 0 and adds a warning to stderr naming the final configuration, temporary wrapper and cleanup problem.
+
+The configuration already exists and is usable. Do not retry initialization. Confirm that the named temporary location is unused before removing it.
+
+## Terminal-output errors
+
+Once a configuration file or complete candidate has been published, disposing its receipt or failing to write terminal output cannot delete it. An init terminal error reports that creation already happened. Check the reported final path before retrying an operation whose output was interrupted.
+
+An init or package success-message failure returns exit 2 even though the result already exists. A post-creation init cleanup warning returns exit 0 when its normal output and warning can both be written. A failed attempt to write that warning also returns exit 2 and identifies the created configuration.
+
+Bown checks terminal writes and flushes, including verification reports and help/version output. A closed output pipe returns exit 2 without a terminal-I/O panic. Operation and argument errors retain exit 2 if stderr is closed; their diagnostic may be unavailable. An unused closed stderr does not fail a successful command. Ordinary help/version output still exits 0 when delivered.
+
+## Process termination and power loss
+
+File synchronization and no-replace publication establish local completion. They do not guarantee persistence of the final directory entry after power loss. Process termination can bypass fallback cleanup; Bown provides no crash-recovery cleanup guarantee.
+
+## Runtime checks
+
+Integrity verification does not establish that an app runs. Extract and test it
+separately on the intended environment. Follow [Getting started](/docs/guides/getting-started)
+for the candidate workflow or [Package the Windows GPUI fixture](/docs/guides/windows-gpui)
+for the repository example. [Validation records](/docs/validation) scope fresh
+checks to their exact artifacts and environments.

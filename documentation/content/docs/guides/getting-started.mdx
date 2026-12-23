@@ -1,0 +1,100 @@
+---
+title: Getting started
+description: Install Bown from source and prepare an unsigned Windows x64 release candidate.
+---
+
+## Before you start
+
+You need Windows x64, a prebuilt Windows x64 executable and the files it needs
+at runtime. Build your application with your usual tools before running Bown.
+
+For source installation, provision Rust 1.96.0 or later and the Windows MSVC
+C++ tools. Building Bown does not build the separately locked GPUI example.
+The source-built CLI dynamically imports `VCRUNTIME140.dll`, so the licensed
+x64 Microsoft Visual C++ runtime must be available. See
+[Licenses and notices](/docs/reference/licenses) for dependency notice guidance.
+
+This workflow creates a TOML configuration and a separate candidate directory
+containing `candidate.zip` and `inventory.json`. Bown does not sign, install or
+publish them.
+
+## 1. Install Bown
+
+Run these commands from the repository root on Windows:
+
+```powershell
+cargo install --path workspace/bown --locked
+bown --help
+bown --version
+```
+
+The CLI reports `bown 0.0.1`. No binary or crate has been published.
+Once `bown` is available on crates.io, you can install the CLI with
+`cargo install bown --locked`.
+
+Installation may need network access to obtain dependencies. For an offline
+install, provision the pinned toolchain and locked dependencies first, then add
+`--offline`. Once installed, `init`, `package` and `verify` make no network
+requests.
+
+## 2. Create a release configuration
+
+Start with an existing `project café` directory containing a prebuilt
+`release build/Demo café.exe`. Run from its parent; the input and configuration
+parent must already exist:
+
+```powershell
+bown init --config "project café/bown-release.toml" --name "Demo App" --app-version 1.2.3 --executable "release build/Demo café.exe" --destination "Demo App.exe"
+```
+
+Init creates `bown-release.toml` and refuses an existing configuration. Edit
+that file for future changes; choose a new path to start over.
+
+## 3. Declare runtime files
+
+Edit the generated configuration to declare every required resource, DLL and
+notice. Only mappings for files that exist should be enabled. Source paths are
+relative to the configuration directory; archive destinations use `/` and the
+supported conservative ASCII naming policy.
+
+Follow [Include runtime files](/docs/guides/runtime-files) for a detailed
+mapping example. The [init reference](/docs/reference/init) explains each
+flag; [Release configuration](/docs/reference/configuration) documents all
+fields and path rules.
+
+## 4. Package the app
+
+Choose a new output directory outside the input directory:
+
+```powershell
+bown package --config "project café/bown-release.toml" --output "candidate café"
+```
+
+The new output contains `candidate.zip` and `inventory.json`. The ZIP contains
+the executable and files you declared. The inventory records paths, sizes and
+SHA-256 digests, including the final archive digest. Packaging refuses an
+existing output directory.
+
+## 5. Verify the candidate
+
+```powershell
+bown verify --inventory "candidate café/inventory.json"
+```
+
+A successful check means the supplied archive matches the supplied inventory.
+Verification reads both without extracting or executing the application. The
+inventory is unsigned; replacing both files with another matching pair can
+still pass. Verification does not establish publisher identity or safety to
+execute. See the [verify reference](/docs/reference/verify).
+
+## 6. Test the packaged app separately
+
+Extract the ZIP with a normal archive tool and launch the application outside
+its source checkout. Move the extracted directory and launch it again to check
+whether runtime files resolve after relocation. This is a separate runtime
+test; `bown verify` checks recorded bytes only.
+
+If packaging reports a missing resource, compare its mapping with the file's
+location under the configuration directory. If launch fails, check the
+application's runtime prerequisites independently of Bown's integrity result.
+You can also [package the Windows GPUI fixture](/docs/guides/windows-gpui).

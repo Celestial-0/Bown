@@ -1,0 +1,47 @@
+[
+  {
+    "packages": ["dtor@0.0.6"],
+    "file": "ctor-MIT.txt",
+    "source": "https://raw.githubusercontent.com/mmastrac/rust-ctor/e8c8b4a82de72311a5257db0502ced728081e745/LICENSE-MIT"
+  },
+  {
+    "packages": ["dtor-proc-macro@0.0.5"],
+    "file": "ctor-macro-MIT.txt",
+    "source": "https://raw.githubusercontent.com/mmastrac/rust-ctor/b05136ac964049a1ee29de763d0b119c42258567/LICENSE-MIT"
+  },
+  {
+    "packages": ["lyon@1.0.19", "lyon_path@1.0.19"],
+    "file": "lyon-older-MIT.txt",
+    "source": "https://raw.githubusercontent.com/nical/lyon/56219c95c658d4f39de7b190d98e57d5773ba241/LICENSE-MIT"
+  },
+  {
+    "packages": ["lyon_algorithms@1.0.22", "lyon_geom@1.0.20", "lyon_tessellation@1.0.23"],
+    "file": "lyon-MIT.txt",
+    "source": "https://raw.githubusercontent.com/nical/lyon/db98d26a1a90076a7a894262dcb51117eef643c8/LICENSE-MIT"
+  },
+  {
+    "packages": ["profiling@1.0.18", "profiling-procmacros@1.0.18"],
+    "file": "profiling-MIT.txt",
+    "source": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT"
+  },
+  {
+    "packages": ["stacksafe@0.1.4", "stacksafe-macro@0.1.4"],
+    "file": "stacksafe-APACHE.txt",
+    "source": "https://raw.githubusercontent.com/fast/stacksafe/a5c029b7d3a5fe6771ecd79266b6e21313cfa174/LICENSE"
+  },
+  {
+    "packages": ["svg_fmt@0.4.5"],
+    "file": "svg-fmt.txt",
+    "source": "https://raw.githubusercontent.com/nical/rust_debug/93f414cd572b5c2781df93dbdc068ed13443d05a/LICENSE"
+  },
+  {
+    "packages": ["taffy@0.9.0"],
+    "file": "taffy-MIT.txt",
+    "source": "https://raw.githubusercontent.com/DioxusLabs/taffy/599b1b7d7410d97e13bafc4c01fbe6d7a9cf060a/LICENSE.md"
+  },
+  {
+    "packages": ["zune-inflate@0.2.54"],
+    "file": "zune.txt",
+    "source": "https://raw.githubusercontent.com/etemesi254/zune-image/69502ce83fdfecdd0beefd677e2abb3781b29d98/LICENSE.md"
+  }
+]

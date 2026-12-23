@@ -1,0 +1,32 @@
+[package]
+name = "bown"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Prepare and verify unsigned Windows x64 release candidates from prebuilt application files."
+readme = "README.md"
+documentation = "https://docs.rs/bown"
+keywords = ["gpui", "release", "packaging", "windows", "integrity"]
+
+[features]
+default = ["cli"]
+cli = ["dep:clap"]
+
+[[bin]]
+name = "bown"
+required-features = ["cli"]
+
+[dependencies]
+anyhow = "1.0"
+clap = { version = "=4.5.53", features = ["derive"], optional = true }
+hex = "=0.4.3"
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.145"
+semver = "=1.0.27"
+sha2 = "=0.10.9"
+toml = "=0.9.8"
+tempfile = "=3.27.0"
+rawzip = "=0.5.3"
+zip = { version = "=8.6.0", default-features = false }
+windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem"] }

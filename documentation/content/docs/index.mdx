@@ -1,0 +1,55 @@
+---
+title: Bown overview
+description: A GPUI toolkit whose first workflow prepares and verifies prebuilt Windows x64 release candidates.
+---
+
+Bown is a developer toolkit for GPUI applications and ecosystem components. Its
+first available workflow is deliberately narrower: prepare and verify a local,
+unsigned Windows x64 candidate from an application you have already built and
+the runtime files you explicitly declare.
+
+## Prepare a candidate
+
+[Getting started](/docs/guides/getting-started) covers source installation and
+the local workflow:
+
+1. Run `bown init` to create a release configuration.
+2. Declare required runtime files and notices.
+3. Run `bown package` to create a new candidate directory.
+4. Run `bown verify` to compare the ZIP with its supplied inventory.
+5. Extract and launch the application separately, including after relocation.
+
+For a resource or DLL, follow [Include runtime files](/docs/guides/runtime-files).
+To work through a GPUI example, [package the Windows fixture](/docs/guides/windows-gpui).
+
+## Read the exact rules
+
+[Reference](/docs/reference) documents command syntax, configuration fields,
+archive and inventory formats, filesystem behavior, and licenses. Verification
+checks recorded bytes without extraction or execution. The archive and inventory
+are unsigned; replacing both with a matching pair can pass verification. A
+successful check does not authenticate a publisher or show that the application
+runs.
+
+## Understand the scope
+
+[Current status](/docs/project/status) describes the implemented Windows x64
+workflow and its limits. [Validation records](/docs/validation) contain checks
+run against Bown artifacts; historical reports are not presented as Bown
+validation.
+
+Signing, installers, updates, publishing, other platforms, a component registry
+and an agent-generated UI runtime are future or exploratory work in the
+[Roadmap](/docs/project/roadmap).
+
+<Cards>
+  <Card href="/docs/guides" title="Guides">
+    Start from a prebuilt application and prepare a candidate.
+  </Card>
+  <Card href="/docs/reference" title="Reference">
+    Look up commands, formats and failure behavior.
+  </Card>
+  <Card href="/docs/project" title="Project">
+    Find current support and proposed work.
+  </Card>
+</Cards>

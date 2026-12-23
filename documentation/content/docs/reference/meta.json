@@ -1,0 +1,14 @@
+{
+  "title": "Reference",
+  "pages": [
+    "---Commands---",
+    "init",
+    "package",
+    "verify",
+    "---Formats and behavior---",
+    "configuration",
+    "package-format",
+    "safety",
+    "licenses"
+  ]
+}
