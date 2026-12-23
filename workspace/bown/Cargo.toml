@@ -7,6 +7,7 @@ license.workspace = true
 description = "Prepare and verify unsigned Windows x64 release candidates from prebuilt application files."
 readme = "README.md"
 documentation = "https://docs.rs/bown"
+repository = "https://github.com/Celestial-0/Bown"
 keywords = ["gpui", "release", "packaging", "windows", "integrity"]
 
 [features]
