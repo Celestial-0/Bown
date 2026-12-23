@@ -10,7 +10,7 @@ const MANUAL_SECTIONS = [
   {
     href: "/docs/guides/getting-started",
     title: "Getting started",
-    description: "Install from source and build your first release candidate.",
+    description: "Install Bown and prepare your first release candidate.",
   },
   {
     href: "/docs/reference",

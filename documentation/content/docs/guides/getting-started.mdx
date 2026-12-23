@@ -1,6 +1,6 @@
 ---
 title: Getting started
-description: Install Bown from source and prepare an unsigned Windows x64 release candidate.
+description: Install Bown from crates.io and prepare an unsigned Windows x64 release candidate.
 ---
 
 ## Before you start
@@ -8,10 +8,11 @@ description: Install Bown from source and prepare an unsigned Windows x64 releas
 You need Windows x64, a prebuilt Windows x64 executable and the files it needs
 at runtime. Build your application with your usual tools before running Bown.
 
-For source installation, provision Rust 1.96.0 or later and the Windows MSVC
-C++ tools. Building Bown does not build the separately locked GPUI example.
-The source-built CLI dynamically imports `VCRUNTIME140.dll`, so the licensed
-x64 Microsoft Visual C++ runtime must be available. See
+Installing Bown with Cargo requires Rust 1.96.0 or later and the Windows MSVC
+C++ tools. Cargo builds the CLI for your machine. Building Bown does not build
+the separately locked GPUI example. The CLI dynamically imports
+`VCRUNTIME140.dll`, so the licensed x64 Microsoft Visual C++ runtime must be
+available. See
 [Licenses and notices](/docs/reference/licenses) for dependency notice guidance.
 
 This workflow creates a TOML configuration and a separate candidate directory
@@ -20,17 +21,16 @@ publish them.
 
 ## 1. Install Bown
 
-Run these commands from the repository root on Windows:
+Run these commands on Windows:
 
 ```powershell
-cargo install --path workspace/bown --locked
+cargo install bown --locked
 bown --help
 bown --version
 ```
 
-The CLI reports `bown 0.0.1`. No binary or crate has been published.
-Once `bown` is available on crates.io, you can install the CLI with
-`cargo install bown --locked`.
+The CLI reports `bown 0.0.1`. To install the current checkout for development,
+run `cargo install --path workspace/bown --locked` from the repository root.
 
 Installation may need network access to obtain dependencies. For an offline
 install, provision the pinned toolchain and locked dependencies first, then add

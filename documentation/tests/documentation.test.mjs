@@ -88,11 +88,15 @@ test("the Markdown index includes every canonical article exactly once", async (
   );
 });
 
-test("the READMEs and starting pages agree on the source install command", async () => {
-  const command = "cargo install --path workspace/bown --locked";
+test("the READMEs and starting pages agree on the crates.io install command", async () => {
+  const command = "cargo install bown --locked";
   for (const path of ["../../README.md", "../../workspace/bown/README.md"]) {
     const readme = await Bun.file(new URL(path, import.meta.url)).text();
     expect(readme, path).toContain(command);
+    if (path === "../../workspace/bown/README.md") {
+      expect(readme).toContain("cargo install --path workspace/bown --locked");
+      expect(readme).not.toContain("has not been published");
+    }
   }
   for (const path of ["/", "/docs/guides/getting-started"]) {
     const response = await fetch(`${baseUrl}${path}`);
@@ -107,6 +111,10 @@ test("the READMEs and starting pages agree on the source install command", async
       .transform(response)
       .text();
     expect(code, path).toContain(command);
+    if (path === "/") {
+      const home = await fetch(`${baseUrl}/`);
+      expect(await home.text()).toContain("Install from crates.io");
+    }
   }
 });
 

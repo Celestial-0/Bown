@@ -6,17 +6,17 @@ not build your application or discover its dependencies.
 
 ## Install the CLI
 
-Bown 0.0.1 is available from source. With Rust 1.96.0 or later and the Windows
-MSVC C++ tools installed, run these commands from the repository root on
-Windows x64.
+Install Bown 0.0.1 from crates.io on Windows x64 with Rust 1.96.0 or later and
+the Windows MSVC C++ tools.
 
 ```powershell
-cargo install --path workspace/bown --locked
+cargo install bown --locked
 bown --version
 ```
 
-The CLI needs the x64 Microsoft Visual C++ runtime. After publication on
-crates.io, the registry install command will be `cargo install bown --locked`.
+The CLI also needs the x64 Microsoft Visual C++ runtime. To install a checkout
+for development, run `cargo install --path workspace/bown --locked` from the
+repository root.
 
 ## Prepare and verify a release candidate
 

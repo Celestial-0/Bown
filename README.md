@@ -6,16 +6,18 @@ that are already built for Windows x64.
 ## Install Bown
 
 On Windows x64, install Rust 1.96.0 or later and the Microsoft C++ build tools
-(MSVC). You also need the x64 Microsoft Visual C++ runtime to run Bown.
+(MSVC) to build Bown from the crate. You also need the x64 Microsoft Visual
+C++ runtime to run Bown.
 
-From the repository root, install Bown and check its version.
+Install the published crate and check its version.
 
 ```powershell
-cargo install --path workspace/bown --locked
+cargo install bown --locked
 bown --version
 ```
 
-Bown 0.0.1 is available from source. It hasn't been published to crates.io yet.
+For development from a checkout, run `cargo install --path workspace/bown --locked`
+from the repository root.
 
 ## Package your app
 
