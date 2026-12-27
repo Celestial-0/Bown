@@ -39,9 +39,14 @@ The fresh output directory contains exactly `candidate.zip` and `inventory.json`
 The archive contains one stored regular-file entry per declared mapping. The
 separate inventory records the archive's final size and SHA-256, plus each
 payload's path, size and SHA-256. It also records `signed: false` and the Bown
-producer version (`0.0.1`).
+producer version reported by `bown --version`.
 
-Equal inputs produce identical archive and inventory bytes with this implementation and dependency lock. The [package format](/docs/reference/package-format) defines ordering, timestamps, modes and the limits of that guarantee.
+With the same Bown implementation and dependency lock, staging the same bytes
+at the same exact destinations produces identical ZIP bytes. To reproduce
+`inventory.json` byte for byte, select the same destination as the main
+executable and keep the application name and version, target and producer
+version unchanged. See [Deterministic output](/docs/reference/package-format#deterministic-output)
+for an example and the limits of these guarantees.
 
 ## Staging and finalization
 

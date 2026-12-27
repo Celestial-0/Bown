@@ -1,3 +1,4 @@
+use super::EXPECTED_BOWN_VERSION;
 use crate::support::{
     assert_no_owned_staging_dirs, create_junction, digest, fixture, run_package, sparse_file,
     valid_config, with_files,
@@ -59,7 +60,7 @@ fn package_resolves_config_paths_and_emits_independently_checkable_candidate() {
         "75d43889224ddd35691a094d66332c08b84ae04407a212bce18e12643d047fd7"
     );
     assert_eq!(inventory["producer"]["name"], "bown");
-    assert_eq!(inventory["producer"]["version"], "0.0.1");
+    assert_eq!(inventory["producer"]["version"], EXPECTED_BOWN_VERSION);
     assert!(
         !String::from_utf8_lossy(&inventory_bytes).contains(&fixture.project.display().to_string())
     );
@@ -243,7 +244,7 @@ fn packages_only_explicit_assets_dlls_and_notices_with_exact_inventory() {
     assert_eq!(inventory["artifact"]["signed"], false);
     assert_eq!(inventory["executable"], "Demo App.exe");
     assert_eq!(inventory["producer"]["name"], "bown");
-    assert_eq!(inventory["producer"]["version"], "0.0.1");
+    assert_eq!(inventory["producer"]["version"], EXPECTED_BOWN_VERSION);
     let expected = [
         ("Demo App.exe", fixture.executable.as_slice()),
         ("LICENSE.txt", b"MIT notice\n".as_slice()),

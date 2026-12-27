@@ -1,3 +1,4 @@
+use super::EXPECTED_BOWN_VERSION;
 use crate::support::{
     assert_no_owned_staging_dirs, create_junction, fixture, run_init, run_package, sparse_file,
 };
@@ -426,7 +427,7 @@ fn init_defaults_target_and_archive_filename_without_cargo_discovery_or_builds()
     assert_eq!(inventory["executable"], "Demo.exe");
     assert_eq!(inventory["application"]["version"], "2.0.0-beta.1+local");
     assert_eq!(inventory["producer"]["name"], "bown");
-    assert_eq!(inventory["producer"]["version"], "0.0.1");
+    assert_eq!(inventory["producer"]["version"], EXPECTED_BOWN_VERSION);
     assert_eq!(
         fs::read(fixture.project.join("Cargo.toml")).unwrap(),
         b"intentionally invalid Cargo metadata"

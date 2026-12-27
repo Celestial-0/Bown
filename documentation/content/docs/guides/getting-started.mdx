@@ -1,6 +1,6 @@
 ---
 title: Getting started
-description: Install Bown from crates.io and prepare an unsigned Windows x64 release candidate.
+description: Install Bown and follow the 0.0.2 workflow to prepare an unsigned Windows x64 release candidate.
 ---
 
 ## Before you start
@@ -21,7 +21,9 @@ publish them.
 
 ## 1. Install Bown
 
-Run these commands on Windows:
+This guide covers Bown 0.0.2. To install the latest version published on
+[crates.io](https://crates.io/crates/bown), run the following commands in
+PowerShell.
 
 ```powershell
 cargo install bown --locked
@@ -29,13 +31,19 @@ bown --help
 bown --version
 ```
 
-The CLI reports `bown 0.0.1`. To install the current checkout for development,
-run `cargo install --path workspace/bown --locked` from the repository root.
+Check the output of `bown --version`. If the published version differs and
+you need `bown 0.0.2`, build the CLI from the root of a 0.0.2 checkout of
+the [Bown repository](https://github.com/Celestial-0/Bown).
 
-Installation may need network access to obtain dependencies. For an offline
-install, provision the pinned toolchain and locked dependencies first, then add
-`--offline`. Once installed, `init`, `package` and `verify` make no network
-requests.
+```powershell
+cargo install --path workspace/bown --locked
+bown --version
+```
+
+For an offline install from crates.io, set up the Rust and MSVC tools and cache
+the Bown crate and its locked dependencies before disconnecting. Run
+`cargo install bown --locked --offline`. Once installed, `init`, `package` and
+`verify` make no network requests.
 
 ## 2. Create a release configuration
 

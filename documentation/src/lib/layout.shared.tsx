@@ -1,6 +1,6 @@
 import type { BaseLayoutProps } from "fumadocs-ui/layouts/shared";
 import { BownMark } from "@/components/bown-mark";
-import { appName } from "./shared";
+import { appName, bownVersion } from "./shared";
 
 export function baseOptions(): BaseLayoutProps {
   return {
@@ -11,7 +11,7 @@ export function baseOptions(): BaseLayoutProps {
           <span className="inline-flex items-start gap-0.5 font-mono text-xl font-semibold leading-none tracking-[-0.03em]">
             <span>{appName}</span>
             <sup className="relative top-[-0.18em] font-mono text-[0.625rem] font-medium leading-none tracking-[0.01em] text-muted-foreground tabular-nums transition-colors duration-200 ease-out group-hover/brand:text-primary">
-              0.0.1
+              {bownVersion}
             </sup>
           </span>
         </span>

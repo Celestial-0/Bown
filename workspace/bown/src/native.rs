@@ -56,11 +56,18 @@ impl CheckedTarget {
     }
 }
 
-/// Failure to remove temporary material owned by one operation.
+/// Failure to remove an operation's staging directory.
+///
+/// This can accompany a failed operation in [`OperationFailure`] or a successful
+/// initialization in [`crate::InitReceipt::cleanup_warning`]. A later cleanup
+/// attempt may succeed. Confirm the named directory is unused before removing it.
 #[derive(Debug)]
 pub struct CleanupFailure {
+    /// Description of the cleanup step that failed.
     pub action: &'static str,
+    /// Temporary location where files may remain.
     pub path: PathBuf,
+    /// I/O error returned by the cleanup step.
     pub cause: io::Error,
 }
 
@@ -82,10 +89,15 @@ impl std::error::Error for CleanupFailure {
     }
 }
 
-/// A primary operation failure with an independently inspectable abort failure.
+/// Both the operation and the attempt to clean up its staging directory failed.
+///
+/// Use `error.downcast_ref::<bown::OperationFailure>()` on an error from
+/// [`crate::initialize`] or [`crate::package()`] to inspect both failures.
 #[derive(Debug)]
 pub struct OperationFailure {
+    /// Original error that prevented creation of the configuration or candidate.
     pub primary: anyhow::Error,
+    /// Cleanup error and the affected temporary path.
     pub cleanup: CleanupFailure,
 }
 

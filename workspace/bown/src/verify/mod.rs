@@ -14,16 +14,37 @@ use rawzip::{FileReader, RangeReader, ReaderAt};
 use std::io::{Read, sink};
 use std::path::Path;
 
-/// A completed integrity check against the supplied inventory, not publisher authentication.
-/// The check describes the held archive during verification, not its future contents.
+/// Result of a successful [`verify()`] call. It describes the bytes read during
+/// the check; either file can change after the call returns.
 #[derive(Debug)]
 pub struct IntegrityReport {
+    /// ZIP filename recorded in the inventory, relative to its directory.
     pub archive_filename: String,
+    /// Size of the entire ZIP in bytes, including archive metadata.
     pub archive_size_bytes: u64,
+    /// Number of verified regular files in the ZIP, including the executable.
     pub payload_count: usize,
 }
 
-/// Verify recorded archive and payload integrity without extracting or executing candidate contents.
+/// Check a release archive against its unsigned version-1 JSON inventory.
+///
+/// Pass the inventory path (absolute or relative to the working directory),
+/// for example [`crate::PackageReceipt::inventory_path`]. The inventory's
+/// `artifact.filename` must name a separate regular file in the same directory.
+/// Bown opens both files read-only and never extracts or executes entries.
+///
+/// Checks the ZIP structure, exact set of payload paths, and the size and
+/// SHA-256 digest of the archive and each file. This does not repeat the PE
+/// check or establish that the application runs safely. Anyone who can replace
+/// the inventory and ZIP together can make them match. A successful check
+/// does not authenticate the publisher.
+///
+/// # Errors
+///
+/// Returns an error if either file cannot be read, the inventory or ZIP is
+/// malformed or unsupported, or the recorded paths, sizes or digests disagree.
+/// The inventory is limited to 1 MiB. The ZIP must fit within 4 GiB plus 1 MiB
+/// of metadata and meet the payload limits of [`crate::package()`].
 pub fn verify(inventory_path: &Path) -> anyhow::Result<IntegrityReport> {
     ReadOnlyArchive::open(inventory_path)?.verify()
 }

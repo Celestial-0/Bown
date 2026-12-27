@@ -1,5 +1,3 @@
-"use client";
-
 import { CodeBlock, Pre } from "fumadocs-ui/components/codeblock";
 import {
   Tabs,
@@ -9,6 +7,7 @@ import {
 } from "fumadocs-ui/components/ui/tabs";
 import { ArrowRight } from "lucide-react";
 import Link from "next/link";
+import { bownVersion } from "@/lib/shared";
 
 type OutputLine = {
   id: string;
@@ -70,7 +69,7 @@ const STEPS: readonly WorkflowStep[] = [
       {
         id: "p2",
         text: "inventory.json  ",
-        comment: "# schema 1, producer bown 0.0.1, SHA-256 digests",
+        comment: `# schema 1, producer bown ${bownVersion}, SHA-256 digests`,
       },
       { id: "p3", text: "" },
       { id: "p4", text: "", comment: "# artifact.signed = false" },

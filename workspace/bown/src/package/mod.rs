@@ -20,13 +20,18 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-/// A completed local candidate. The paths identify final output, never staging material.
+/// Release candidate created by [`package()`]. Dropping the receipt leaves both files in place.
 #[derive(Debug)]
 pub struct PackageReceipt {
+    /// Application name recorded in the inventory.
     pub application_name: String,
+    /// Application SemVer version recorded in the inventory.
     pub application_version: String,
+    /// Release target, `x86_64-pc-windows-msvc`.
     pub target: &'static str,
+    /// Absolute path to the unsigned release archive, `candidate.zip`.
     pub archive_path: PathBuf,
+    /// Absolute path to `inventory.json`. Pass this to [`crate::verify()`].
     pub inventory_path: PathBuf,
 }
 
@@ -49,7 +54,31 @@ impl PreparedOutput {
     }
 }
 
-/// Package an executable and its explicitly declared runtime files.
+/// Package a prebuilt Windows x64 PE32+ executable and its declared files.
+///
+/// Both arguments may be absolute or relative to the working directory.
+/// `config_path` names a version-1 TOML file (up to 1 MiB) like the one written
+/// by [`crate::initialize`]. Each `source` names a regular file relative to the
+/// configuration directory. Each `destination` names a path inside the ZIP.
+/// Use `/` separators and the mapping rules in [`crate::InitOptions`].
+/// Destinations must be unique ignoring ASCII case, and a file cannot also
+/// serve as a directory. Bown includes only explicitly mapped files.
+///
+/// `output_path` must name a new directory with an existing parent, outside
+/// the configuration directory. Bown stages copies of the inputs alongside an
+/// uncompressed ZIP, so allow space for both. It moves the completed directory
+/// into place without overwriting anything. The directory contains only
+/// `candidate.zip` and `inventory.json`, which records the size and SHA-256
+/// digest of the archive and each payload file.
+///
+/// # Errors
+///
+/// Returns an error for invalid configuration, missing or unsupported inputs,
+/// colliding destinations, overlapping input and output directories, or I/O
+/// failures. The limits are 1,024 mappings including the executable, 2 GiB per
+/// file and 4 GiB total, counting a reused source once per destination.
+/// If cleanup also fails, the error contains an
+/// [`OperationFailure`](crate::OperationFailure).
 pub fn package(config_path: &Path, output_path: &Path) -> anyhow::Result<PackageReceipt> {
     prepare(config_path, output_path)?.commit()
 }

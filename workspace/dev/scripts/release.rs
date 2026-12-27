@@ -4,6 +4,13 @@ use std::{collections::BTreeSet, env, fs, path::Path, process::Command};
 
 mod product;
 
+const COPIED_FILES: [&str; 4] = [
+    "README.md",
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
+    "examples/verify.rs",
+];
+
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     ensure!(args.len() == 1, "usage: release-check NEW_DIRECTORY");
@@ -66,12 +73,10 @@ fn check_file_list(name: &str, sources: &str, listing: &str) -> Result<()> {
         "Cargo.toml.orig",
         "Cargo.lock",
         ".cargo_vcs_info.json",
-        "README.md",
-        "LICENSE-APACHE",
-        "LICENSE-MIT",
     ];
     let mut expected: BTreeSet<_> = metadata
         .into_iter()
+        .chain(COPIED_FILES)
         .chain(sources.split_terminator('\0'))
         .map(|path| format!("{name}/{path}"))
         .collect();
@@ -99,7 +104,7 @@ fn inspect(product: &Path, source: &Path, version: &str) -> Result<()> {
             && vcs["git"]["dirty"] != true,
         "package differs from the current revision"
     );
-    for file in ["README.md", "LICENSE-MIT", "LICENSE-APACHE"] {
+    for file in COPIED_FILES {
         ensure!(
             fs::read(product.join(file))? == fs::read(source.join(file))?,
             "mismatched {file}"
@@ -155,24 +160,21 @@ mod tests {
             "README.md",
             "LICENSE-APACHE",
             "LICENSE-MIT",
+            "examples/verify.rs",
             "src/lib.rs",
             "src/main.rs",
         ];
-        let mut listing = files.map(|file| format!("bown-0.0.1/{file}")).join("\n");
-        check_file_list("bown-0.0.1", sources, &listing).unwrap();
-        let missing = listing.replace("bown-0.0.1/src/main.rs", "");
-        assert!(
-            check_file_list("bown-0.0.1", sources, &missing)
-                .unwrap_err()
-                .to_string()
-                .contains("src/main.rs")
-        );
-        listing.push_str("\nbown-0.0.1/tools/check.ps1");
-        assert!(
-            check_file_list("bown-0.0.1", sources, &listing)
-                .unwrap_err()
-                .to_string()
-                .contains("tools/check.ps1")
-        );
+        let name = "bown-0.0.2";
+        let listing = files.map(|file| format!("{name}/{file}\n")).concat();
+        check_file_list(name, sources, &listing).unwrap();
+
+        for file in ["src/main.rs", "examples/verify.rs"] {
+            let missing = listing.replace(&format!("{name}/{file}\n"), "");
+            let error = check_file_list(name, sources, &missing).unwrap_err();
+            assert!(error.to_string().contains(file));
+        }
+        let extra = format!("{listing}{name}/tools/check.ps1");
+        let error = check_file_list(name, sources, &extra).unwrap_err();
+        assert!(error.to_string().contains("tools/check.ps1"));
     }
 }

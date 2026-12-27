@@ -3,6 +3,10 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 setDefaultTimeout(30_000);
 
 const baseUrl = process.env.BOWN_DOCS_BASE_URL ?? "http://localhost:3421";
+const { workspace } = Bun.TOML.parse(
+  await Bun.file(new URL("../../workspace/Cargo.toml", import.meta.url)).text(),
+);
+const bownVersion = workspace.package.version;
 
 const sections = {
   guides: ["getting-started", "runtime-files", "windows-gpui"],
@@ -88,15 +92,50 @@ test("the Markdown index includes every canonical article exactly once", async (
   );
 });
 
-test("the READMEs and starting pages agree on the crates.io install command", async () => {
+test("the home page and manual show the workspace version", async () => {
+  for (const path of ["/", "/docs"]) {
+    let badge = "";
+    let details = "";
+    await new HTMLRewriter()
+      .on("sup", {
+        text: (chunk) => {
+          badge += chunk.text;
+        },
+      })
+      .on("dd code", {
+        text: (chunk) => {
+          details += chunk.text;
+        },
+      })
+      .transform(await fetch(`${baseUrl}${path}`))
+      .text();
+    expect(badge, path).toContain(bownVersion);
+    if (path === "/") expect(details).toContain(bownVersion);
+  }
+});
+
+test("installation guidance distinguishes crates.io from a checkout", async () => {
   const command = "cargo install bown --locked";
+  const checkout = "cargo install --path workspace/bown --locked";
+  const checkoutVersion = `bown ${bownVersion}`;
+  const registry = "https://crates.io/crates/bown";
   for (const path of ["../../README.md", "../../workspace/bown/README.md"]) {
     const readme = await Bun.file(new URL(path, import.meta.url)).text();
     expect(readme, path).toContain(command);
-    if (path === "../../workspace/bown/README.md") {
-      expect(readme).toContain("cargo install --path workspace/bown --locked");
-      expect(readme).not.toContain("has not been published");
-    }
+    expect(readme, path).toContain(checkout);
+    expect(readme, path).toContain(checkoutVersion);
+    expect(readme, path).toContain(registry);
+    expect(readme, path).not.toContain("has not been published");
+  }
+  for (const path of ["/docs/guides/getting-started", "/docs/project/status"]) {
+    const page = await pageAt(path);
+    expect(page.links, path).toContain(registry);
+    const markdown = await (await fetch(`${baseUrl}${path}.md`)).text();
+    expect(markdown, path).toContain(command);
+    expect(markdown, path).toContain(checkout);
+    expect(markdown, path).toContain(checkoutVersion);
+    expect(markdown, path).toContain("Rust 1.96.0 or later");
+    expect(markdown, path).not.toContain("the pinned toolchain");
   }
   for (const path of ["/", "/docs/guides/getting-started"]) {
     const response = await fetch(`${baseUrl}${path}`);
@@ -115,6 +154,31 @@ test("the READMEs and starting pages agree on the crates.io install command", as
       const home = await fetch(`${baseUrl}/`);
       expect(await home.text()).toContain("Install from crates.io");
     }
+  }
+});
+
+test("the inventory example matches the version reported by Bown", async () => {
+  const response = await fetch(`${baseUrl}/docs/reference/package-format.md`);
+  expect(response.status).toBe(200);
+  const field = (await response.text())
+    .split("\n")
+    .find((line) => line.includes("`producer.version`"));
+  expect(field).toContain(`"${bownVersion}"`);
+});
+
+test("the Windows validation record identifies the tested 0.0.2 artifacts", async () => {
+  const [page, markdown] = await Promise.all([
+    pageAt("/docs/validation"),
+    fetch(`${baseUrl}/docs/validation.md`).then((response) => response.text()),
+  ]);
+  for (const record of [page.html, markdown]) {
+    expect(record).toContain("Bown 0.0.2");
+    expect(record).toContain(
+      "494d8c71f1fce6f66b1954219615a9b619b1d4c1089177c3d3a49319bfc1f81a",
+    );
+    expect(record).toContain(
+      "1f950c55f1e62ba702cfd6a4318f90b5edcb776aed3dd10d85e9da8211aaa516",
+    );
   }
 });
 

@@ -1,12 +1,14 @@
 # Bown documentation
 
-Bown's manual uses Next.js and Fumadocs. It explains the current local,
-prebuilt-input Windows x64 workflow and distinguishes it from future GPUI
-tooling directions.
+The Bown 0.0.2 manual uses Next.js and Fumadocs. It covers packaging and
+verification for prebuilt Windows x64 applications. The site displays the
+version in `package.json`. The tests compare it with the Rust workspace
+version in `../workspace/Cargo.toml`. The latest version on crates.io can
+differ from the version in this checkout.
 
 ## Run locally
 
-From this directory, install dependencies and start the development server:
+From this directory, install dependencies and start the development server.
 
 ```sh
 bun install
@@ -19,19 +21,21 @@ the exact artifacts and environments actually tested.
 
 ## Verify changes
 
+Check the source and build the site.
+
 ```sh
-bun run test
 bun run lint
 bun run types:check
 bun run build
 ```
 
-The HTTP regression suite uses a built site. Start a production server in a
-separate terminal, then run the tests:
+Start the production server for the HTTP tests.
 
 ```sh
 bun run start --port 3421
 ```
+
+In a second terminal, run the tests from this directory.
 
 ```sh
 bun run test

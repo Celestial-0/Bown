@@ -1,19 +1,70 @@
 ---
 title: Validation records
-description: Fresh checks tied to the exact Bown artifacts and environments tested.
+description: Bown 0.0.2 package checks and Windows x64 launch results for the GPUI fixture.
 ---
 
-## Bown 0.0.1
+## Bown 0.0.2 on Windows x64
 
-The current rebrand is undergoing local validation. This section will contain
-only records generated against Bown 0.0.1 artifacts. Historical Hull captures
-and reports are not included or relabeled as Bown evidence.
+On 27 December 2026, the Bown 0.0.2 CLI packaged and verified the
+[Windows GPUI fixture](/docs/guides/windows-gpui) on Windows 11 x64 build
+26300. The extracted application displayed its external SVG in both the
+original directory and a new location.
 
-For product instructions, use the [Guides](/docs/guides). For supported scope,
-see [Current status](/docs/project/status).
+### CLI and Rust library
+
+The test used Rust 1.100.1, the MSVC target and the checked-in lockfiles.
+Cargo recorded local revision `84485d8426a78a6428fda9ed4a67d6c7559283d1`
+in the test crate. The package check confirmed all 25 files, including the
+[Rust verification example](/docs/reference/verify#rust-example). The Cargo
+dry run produced the same crate bytes and stopped before upload.
+
+All 141 workspace tests passed. A separate installation from the test crate
+reported `bown 0.0.2` and passed all 95 CLI acceptance tests. With default
+features disabled, the Rust example verified the six files in the archive.
+
+### Packaging and launch
+
+The fixture used GPUI 0.2.2 and the Windows SDK 10.0.26100.0 shader compiler.
+
+1. Two runs of `bown package` produced identical ZIP files and identical
+   inventories. All six extracted files matched their inputs.
+2. `bown verify` accepted both pairs. It rejected a modified ZIP and an
+   inventory with an unknown field.
+3. The original and relocated copies each displayed a green diamond with a
+   square opening. Both processes exited with code 0.
+4. A separate copy without `resources/runtime-marker.svg` reported the
+   missing file and exited with code 2.
+
+### SHA-256 digests
+
+These digests identify the local files used in this run. Cargo includes the
+Git revision in the crate, so another build of the same version can have a
+different digest.
+
+```text
+26448fd080e175940ed6ec41df3f05b2358b12cae94b5120072fa6b94f9506b8  bown-0.0.2.crate
+494d8c71f1fce6f66b1954219615a9b619b1d4c1089177c3d3a49319bfc1f81a  bown.exe
+35598adc7b4c0a1cf415b5b1c8e0f1becdd9dec77aa05805a0582099af723459  bown-gpui-fixture.exe
+d0fdf2c6c6e54bd64ded67f60fdf35f271bc79e91a226d61504ea34aa4743f89  bown-release.toml
+2d0e48973aae9bd350f15b6bf9ea3896be4e8a361a9d253677c0dacbd846f6dc  candidate.zip
+1f950c55f1e62ba702cfd6a4318f90b5edcb776aed3dd10d85e9da8211aaa516  inventory.json
+```
+
+### Repeat the fixture checks
+
+From the repository root, set `$cli` and `$fixture` to the paths of the Bown
+CLI and the trusted fixture executable. Choose new paths for `$run` and
+`$evidence`. Set `$working` to an existing, unrelated directory. The second
+command launches the extracted application on your desktop.
+
+```powershell
+just candidate $cli $fixture $run
+just native-launch "$run/Extracted/bown-gpui-fixture.exe" $working $evidence
+```
 
 ## What a result establishes
 
-Every record identifies the exact command, artifact and environment. A local
-archive check does not establish native application launch, broad compatibility,
-publisher authentication or safety to execute. Those are separate checks.
+The desktop observations apply to the fixture and environment above. An
+archive check alone cannot establish native launch, broad compatibility,
+publisher authentication or safety to execute. See [Current status](/docs/project/status)
+for supported scope.

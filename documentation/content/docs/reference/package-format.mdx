@@ -77,28 +77,34 @@ The schema-version-1 JSON inventory requires these fields. Unknown fields fail v
 - `executable`: the exact, case-sensitive archive destination of one payload file.
 - `payload`: one record per mapped file, each containing `path`, unsigned integer `size_bytes` and `sha256`. Packaging writes these records in ascending ASCII path order.
 - `producer.name`: `"bown"`.
-- `producer.version`: the producer's SemVer version. Bown `0.0.1` writes `"0.0.1"`.
+- `producer.version`: the version of Bown that wrote the inventory, in SemVer format. Bown 0.0.2 writes `"0.0.2"`.
 
 Every SHA-256 value is exactly 64 lowercase hexadecimal characters. Payload paths follow the [archive-destination rules](/docs/reference/configuration#archive-destinations) and must be unique under ASCII case-insensitive comparison, without file/directory prefix conflicts. The payload must contain between 1 and 1,024 records. Empty additional files are valid.
 
 The producer serializes fields as UTF-8 pretty JSON without a trailing newline.
 The producer object must identify Bown, and unknown fields are rejected.
-Verification accepts valid JSON field or payload ordering; it does not require
-an inventory to match the producer's formatting.
+`bown verify` accepts an otherwise valid inventory with different JSON
+formatting, field order or payload record order.
 
 The inventory describes exactly the archive's regular-file payload. It contains no source-machine paths and is not an update feed.
 
 ## Deterministic output
 
-With this implementation and dependency lock, equal staged bytes at the same
-destinations produce identical archive and inventory bytes if application
-identity, target and producer version also match. Mapping order and source
-timestamps do not change the result.
+With the same Bown implementation and dependency lock, equal staged bytes at
+the same exact destinations produce identical ZIP bytes.
 
-This guarantee applies to archive construction. Application builds, future ZIP-library versions and future timestamped signatures can produce different bytes.
+For Bown to write identical inventory bytes, the destination selected as the
+main executable must also match, along with the application name and version,
+target and producer version. Mapping order and source timestamps do not
+affect either file.
 
-Producer version changes affect inventory bytes even when the ZIP stays
-unchanged.
+For example, suppose you map one executable to both `Demo.exe` and
+`bin/Demo.exe`. Switching which copy is the main executable changes only the
+inventory's `executable` field. The ZIP bytes stay the same and both pairs
+pass `bown verify`.
+
+These guarantees apply to packaging. Application builds, future ZIP-library
+versions and future timestamped signatures can produce different bytes.
 
 ## Read limits
 

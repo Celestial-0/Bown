@@ -63,3 +63,19 @@ The inventory is unsigned. Someone who replaces both files can create a matching
 Verification makes no network requests after the CLI and its runtime
 dependencies are provisioned. Fresh check results are recorded under
 [Validation records](/docs/validation).
+
+## Rust example
+
+Bown 0.0.2 includes `workspace/bown/examples/verify.rs`. It calls
+`bown::verify` with the inventory path as its only argument. From the
+repository root, run the example with the path to your inventory. Keep the
+ZIP in the same directory as the inventory.
+
+```powershell
+cargo run --manifest-path workspace/Cargo.toml --locked -p bown --no-default-features --example verify -- "candidate café/inventory.json"
+```
+
+On success, the example prints the archive name, byte count and file count.
+The example exits with code 1 if verification fails and code 2 if you supply
+the wrong number of arguments. For the CLI exit codes, see
+[Success and failure](#success-and-failure).

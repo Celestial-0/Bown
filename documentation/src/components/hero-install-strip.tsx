@@ -9,7 +9,7 @@ export function HeroInstallStrip() {
     <CodeBlock
       allowCopy
       className="my-0 mt-6 rounded-sm border-border bg-card shadow-none"
-      title="Install from crates.io"
+      title="Install from crates.io (latest)"
       viewportProps={{ className: "px-3.5 py-2.5" }}
     >
       <Pre className="w-full whitespace-pre-wrap font-mono text-[0.8125rem] leading-relaxed text-foreground before:mr-2 before:select-none before:text-primary before:content-['$']">

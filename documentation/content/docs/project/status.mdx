@@ -1,17 +1,29 @@
 ---
 title: Current status
-description: Available local commands, supported inputs and the current Windows x64 limit.
+description: Bown 0.0.2 commands, supported inputs and Windows x64 requirements.
 ---
+
+## Bown 0.0.2
+
+The CLI and Rust library prepare unsigned release candidates and verify them
+locally. Version 0.0.2 adds a [Rust verification example](/docs/reference/verify#rust-example)
+and documents the public API. The CLI commands and file formats are unchanged.
+
+On Windows x64, use Rust 1.96.0 or later and the Microsoft C++ build tools
+(MSVC). The CLI needs the x64 Microsoft Visual C++ runtime.
 
 ## Available from crates.io
 
-Bown `0.0.1` provides a CLI and a Rust library in one `bown` package. Both
-support local preparation and read-only verification of unsigned release
-candidates. Install the CLI with `cargo install bown --locked`. Follow
-[Getting started](/docs/guides/getting-started) for prerequisites and usage.
+The [bown package](https://crates.io/crates/bown) includes the CLI and the
+[Rust library](https://docs.rs/bown/). Run `cargo install bown --locked` to
+install the latest published CLI. Use `bown --version` to check its version.
 
-The product workspace requires Rust 1.96.0 and Windows MSVC tools on Windows.
-Building Bown does not build the separately locked GPUI example.
+The published version can differ from this manual. To build from the 0.0.2
+checkout, run `cargo install --path workspace/bown --locked` from the
+repository root. That build reports `bown 0.0.2`.
+
+Building Bown leaves the separately locked GPUI example untouched. Follow
+[Getting started](/docs/guides/getting-started) to prepare your first candidate.
 
 ## Supported workflow
 
@@ -46,5 +58,5 @@ agent-generated UI runtime are exploratory directions, not available features.
 The [Roadmap](/docs/project/roadmap) describes possible next work without dates
 or release commitments.
 
-Fresh Bown validation belongs in [Validation records](/docs/validation). Any
-record applies only to the artifacts and environment it names.
+See the [Windows validation results](/docs/validation) for the tested Bown
+0.0.2 build and GPUI application.

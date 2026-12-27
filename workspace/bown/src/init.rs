@@ -8,24 +8,43 @@ use std::path::PathBuf;
 #[cfg(all(test, windows))]
 mod tests;
 
-/// Explicit arguments for creating a release configuration; every source is config-relative.
+/// Application identity and executable mapping for [`initialize`].
+///
+/// Both mapping paths use `/` separators. Each component must be a valid
+/// Windows name of at most 180 UTF-8 bytes. Empty components, `.` and `..`
+/// are rejected.
 #[derive(Debug)]
 pub struct InitOptions {
+    /// New TOML file, absolute or relative to the working directory. Supply a
+    /// Unicode path with an existing parent and an explicit filename.
     pub config_path: PathBuf,
+    /// Application name (1–64 ASCII bytes). Use letters, digits, internal
+    /// spaces, `.`, `_` or `-`, with at least one letter or digit.
     pub name: String,
+    /// Application version in SemVer format, up to 128 bytes (e.g. `1.2.3`).
     pub app_version: String,
+    /// Prebuilt executable relative to the **configuration directory**, such
+    /// as `build/Demo.exe`. The path may contain up to 1,024 UTF-8 bytes.
     pub executable: String,
+    /// Path from the ZIP root, up to 240 bytes of ASCII letters, digits,
+    /// spaces, `.`, `_`, `-` and `/`. `None` uses the source filename alone;
+    /// set this explicitly if that name falls outside the allowed character set.
     pub destination: Option<String>,
+    /// Release target. Set this to `x86_64-pc-windows-msvc`.
     pub target: String,
 }
 
-/// A completed local configuration, with the final path and declared application identity.
+/// Configuration created by [`initialize`]. Dropping the receipt leaves the file in place.
 #[derive(Debug)]
 pub struct InitReceipt {
+    /// Application name written to the configuration.
     pub application_name: String,
+    /// Application SemVer version written to the configuration.
     pub application_version: String,
+    /// Absolute path to the new TOML file, suitable for [`crate::package()`].
     pub config_path: PathBuf,
-    /// Creation is committed; failure here concerns only the temporary wrapper.
+    /// Failure to remove the staging directory after creating the file.
+    /// The configuration is usable; do not retry initialization for this warning.
     pub cleanup_warning: Option<CleanupFailure>,
 }
 
@@ -42,7 +61,19 @@ impl PreparedConfiguration {
     }
 }
 
-/// Initialize an explicit release configuration; executable sources are config-relative.
+/// Create a version-1 TOML configuration for a prebuilt Windows x64 application.
+///
+/// Checks the source file's PE32+ structure without running or moving it. The
+/// new configuration maps only the main executable. Add a `[[files]]` entry
+/// for each resource, DLL or notice before calling [`crate::package()`].
+/// Check [`InitReceipt::cleanup_warning`] even on success.
+///
+/// # Errors
+///
+/// Returns an error for invalid options, an unreadable or unsupported executable
+/// (including a DLL or a file over 2 GiB), an existing configuration path, or
+/// failure to write or finalize the file. If cleanup also fails during abort,
+/// the error contains an [`OperationFailure`](crate::OperationFailure).
 pub fn initialize(options: InitOptions) -> anyhow::Result<InitReceipt> {
     prepare(options)?.commit()
 }

@@ -105,7 +105,7 @@ fn init_creates_config_that_packages_and_verifies_from_an_unrelated_directory() 
   ],
   "producer": {
     "name": "bown",
-    "version": "0.0.1"
+    "version": "0.0.2"
   }
 }"#
     );

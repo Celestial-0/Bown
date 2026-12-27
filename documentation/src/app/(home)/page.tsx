@@ -5,6 +5,7 @@ import Link from "next/link";
 import { HeroInstallStrip } from "@/components/hero-install-strip";
 import { SignalLattice } from "@/components/signal-lattice";
 import { WorkflowWorkbench } from "@/components/workflow-workbench";
+import { bownVersion } from "@/lib/shared";
 
 const MANUAL_SECTIONS = [
   {
@@ -115,10 +116,12 @@ export default function HomePage() {
             >
               <div className="-mt-px min-w-0 border-t-2 border-transparent py-3 pr-3.5 transition-colors duration-120 hover:border-t-primary sm:pt-3.5 sm:pb-0">
                 <dt className="font-mono text-[0.72rem] leading-snug text-muted-foreground">
-                  Release
+                  Manual version
                 </dt>
                 <dd className="mt-1 text-[0.8rem] leading-snug text-foreground tabular-nums">
-                  <code className="font-mono text-[0.76rem]">0.0.1</code>
+                  <code className="font-mono text-[0.76rem]">
+                    {bownVersion}
+                  </code>
                   <span aria-hidden="true" className="mx-1 text-input">
                     ·
                   </span>
@@ -211,7 +214,7 @@ export default function HomePage() {
               <p className="mt-2 mb-4 max-w-[52ch] text-[0.9375rem] leading-relaxed text-muted-foreground text-pretty">
                 Other platforms, signing, installers, authenticated updates,
                 publishing, a component registry, and an agent-generated UI
-                runtime are not available in 0.0.1.
+                runtime are not available in Bown {bownVersion}.
               </p>
               <Link
                 className="group/link inline-flex items-center gap-1.5 text-sm font-medium text-foreground underline decoration-input underline-offset-4 transition-colors duration-120 hover:text-primary hover:decoration-primary focus-visible:rounded-xs focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-ring"

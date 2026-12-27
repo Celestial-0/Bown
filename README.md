@@ -1,7 +1,7 @@
 # ![Bown](documentation/public/bown-logo.svg)
 
-Bown is a toolkit for GPUI apps. Today it helps you package and check apps
-that are already built for Windows x64.
+Bown is a toolkit for GPUI apps. Bown 0.0.2 packages and checks apps that
+you have already built for Windows x64.
 
 ## Install Bown
 
@@ -9,15 +9,17 @@ On Windows x64, install Rust 1.96.0 or later and the Microsoft C++ build tools
 (MSVC) to build Bown from the crate. You also need the x64 Microsoft Visual
 C++ runtime to run Bown.
 
-Install the published crate and check its version.
+The [bown crate on crates.io](https://crates.io/crates/bown) includes both the
+CLI and the Rust library. Install the latest published version and check
+which version you have.
 
 ```powershell
 cargo install bown --locked
 bown --version
 ```
 
-For development from a checkout, run `cargo install --path workspace/bown --locked`
-from the repository root.
+To build the CLI from this checkout, run `cargo install --path workspace/bown --locked`
+from the repository root. For this build, `bown --version` reports `bown 0.0.2`.
 
 ## Package your app
 
@@ -53,6 +55,7 @@ publishing the app are separate steps.
 - [Getting started](documentation/content/docs/guides/getting-started.mdx)
 - [Include runtime files](documentation/content/docs/guides/runtime-files.mdx)
 - [Rust library](workspace/bown/README.md#rust-library)
+- [Windows validation results](documentation/content/docs/validation/index.mdx)
 - [Current status and roadmap](documentation/content/docs/project/index.mdx)
 
 ## Develop Bown

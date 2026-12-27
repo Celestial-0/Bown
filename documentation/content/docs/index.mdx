@@ -1,12 +1,11 @@
 ---
 title: Bown overview
-description: A GPUI toolkit whose first workflow prepares and verifies prebuilt Windows x64 release candidates.
+description: Use Bown 0.0.2 to package a prebuilt Windows x64 application and verify its release archive.
 ---
 
-Bown is a developer toolkit for GPUI applications and ecosystem components. Its
-first available workflow is deliberately narrower: prepare and verify a local,
-unsigned Windows x64 candidate from an application you have already built and
-the runtime files you explicitly declare.
+Bown is a toolkit for GPUI developers. With Bown 0.0.2, you can prepare and
+verify an unsigned Windows x64 release candidate. Supply an application you
+have already built and list the runtime files it needs.
 
 ## Prepare a candidate
 
@@ -21,6 +20,8 @@ local workflow:
 
 For a resource or DLL, follow [Include runtime files](/docs/guides/runtime-files).
 To work through a GPUI example, [package the Windows fixture](/docs/guides/windows-gpui).
+To check an existing candidate from Rust, run the
+[verification example](/docs/reference/verify#rust-example).
 
 ## Read the exact rules
 

@@ -1,6 +1,8 @@
 import { createGetUrl } from "fumadocs-core/source";
+import manifest from "../../package.json";
 
 export const appName = "Bown";
+export const bownVersion = manifest.version;
 export const docsRoute = "/docs";
 export const docsImageRoute = "/og/docs";
 export const siteUrl = new URL(

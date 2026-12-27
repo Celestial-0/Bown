@@ -1,10 +1,14 @@
+use super::EXPECTED_BOWN_VERSION;
 use crate::support::bown;
 
 #[test]
 fn version_and_help_describe_the_current_supported_commands() {
     let version = bown(&["--version"]);
     assert!(version.status.success());
-    assert_eq!(String::from_utf8_lossy(&version.stdout), "bown 0.0.1\n");
+    assert_eq!(
+        String::from_utf8_lossy(&version.stdout),
+        format!("bown {EXPECTED_BOWN_VERSION}\n")
+    );
     assert!(version.stderr.is_empty());
 
     let help = bown(&["--help"]);
