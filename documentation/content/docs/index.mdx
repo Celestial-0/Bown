@@ -1,54 +1,59 @@
 ---
 title: Bown overview
-description: Use Bown 0.0.2 to package a prebuilt Windows x64 application and verify its release archive.
+description: Prepare a GPUI application for release and check the contents of its ZIP archive.
 ---
 
-Bown is a toolkit for GPUI developers. With Bown 0.0.2, you can prepare and
-verify an unsigned Windows x64 release candidate. Supply an application you
-have already built and list the runtime files it needs.
+Bown is a command-line toolkit for GPUI developers.
+
+Bown 0.0.2 supports Windows x64 only. It packages prebuilt applications into
+unsigned ZIP archives and verifies their contents offline.
 
 ## Prepare a candidate
 
-[Getting started](/docs/guides/getting-started) covers installation and the
-local workflow:
+Follow [Getting started](/docs/guides/getting-started) to install Bown.
+Build your application before you run these commands.
 
-1. Run `bown init` to create a release configuration.
-2. Declare required runtime files and notices.
-3. Run `bown package` to create a new candidate directory.
-4. Run `bown verify` to compare the ZIP with its supplied inventory.
-5. Extract and launch the application separately, including after relocation.
+1. Run `bown init` to create a configuration file for your executable.
+2. List each required runtime file and license notice in the configuration file.
+3. Run `bown package` to create `candidate.zip` and `inventory.json` in a new directory.
+4. Run `bown verify` to compare the ZIP archive with the inventory.
+5. Extract the archive into a separate directory.
+6. Test the application in that directory.
+7. Close the application.
+8. Move the directory to a different location.
+9. Test the application again.
 
-For a resource or DLL, follow [Include runtime files](/docs/guides/runtime-files).
-To work through a GPUI example, [package the Windows fixture](/docs/guides/windows-gpui).
-To check an existing candidate from Rust, run the
+To add a resource or a DLL, see [Include runtime files](/docs/guides/runtime-files).
+For a GPUI example, [package the Windows fixture](/docs/guides/windows-gpui).
+To check a release candidate from Rust, run the
 [verification example](/docs/reference/verify#rust-example).
 
 ## Read the exact rules
 
-[Reference](/docs/reference) documents command syntax, configuration fields,
-archive and inventory formats, filesystem behavior, and licenses. Verification
-checks recorded bytes without extraction or execution. The archive and inventory
-are unsigned; replacing both with a matching pair can pass verification. A
-successful check does not authenticate a publisher or show that the application
-runs.
+[Reference](/docs/reference) describes the commands, configuration fields,
+file formats, file system checks and licenses.
+
+`bown verify` checks the bytes in the archive. It does not extract or run
+files. The archive and the inventory have no signatures. Anyone who replaces
+both files can make them match. A match cannot identify the publisher or
+show that the application runs.
 
 ## Understand the scope
 
-[Current status](/docs/project/status) describes the implemented Windows x64
-workflow and its limits. [Validation records](/docs/validation) contain checks
-run against Bown artifacts; historical reports are not presented as Bown
-validation.
+[Current status](/docs/project/status) lists the Windows x64 requirements and
+limits. [Validation records](/docs/validation) identify the files and systems
+for each test. Earlier research does not establish support for other systems.
 
-Signing, installers, updates, publishing, other platforms, a component registry
-and an agent-generated UI runtime are future or exploratory work in the
-[Roadmap](/docs/project/roadmap).
+The [Roadmap](/docs/project/roadmap) describes proposals for signing,
+installers, updates, publishing and other platforms. It also covers a proposed
+component registry and a runtime for user interfaces that agents generate.
 
 <Cards>
   <Card href="/docs/guides" title="Guides">
     Start from a prebuilt application and prepare a candidate.
   </Card>
   <Card href="/docs/reference" title="Reference">
-    Look up commands, formats and failure behavior.
+    Look up commands, file formats and error handling.
   </Card>
   <Card href="/docs/project" title="Project">
     Find current support and proposed work.

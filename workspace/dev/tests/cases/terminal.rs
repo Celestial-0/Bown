@@ -220,7 +220,8 @@ fn unused_closed_stderr_does_not_fail_successful_verification_or_help() {
 fn closed_stdout_after_initialization_keeps_the_usable_committed_configuration() {
     let fixture = fixture();
     let mut expected = snapshot(fixture.area.path());
-    let config = fixture.project.join("created-release.toml");
+    // The diagnostic names the resolved file even if the caller includes `.`.
+    let config = fixture.project.join(".").join("created-release.toml");
     let result = Command::new(crate::support::executable())
         .args([
             "init",
@@ -244,9 +245,10 @@ fn closed_stdout_after_initialization_keeps_the_usable_committed_configuration()
     assert_eq!(result.status.code(), Some(2), "{result:?}");
     let diagnostic = String::from_utf8_lossy(&result.stderr);
     assert!(!diagnostic.contains("panicked"), "{diagnostic}");
+    let committed_config = fs::canonicalize(&config).unwrap();
     for expected in [
         "configuration was created",
-        config.to_str().unwrap(),
+        committed_config.to_str().unwrap(),
         "no need to retry initialization",
     ] {
         assert!(diagnostic.contains(expected), "{diagnostic}");

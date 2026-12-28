@@ -1,54 +1,62 @@
-# ![Bown](documentation/public/bown-logo.svg)
+![Bown](documentation/public/bown-logo.svg)
 
-Bown is a toolkit for GPUI apps. Bown 0.0.2 packages and checks apps that
-you have already built for Windows x64.
+# Bown is a command-line toolkit for GPUI developers.
+
+Bown 0.0.2 supports Windows x64 only. It packages prebuilt applications into
+unsigned ZIP archives and verifies their contents offline.
 
 ## Install Bown
 
-On Windows x64, install Rust 1.96.0 or later and the Microsoft C++ build tools
-(MSVC) to build Bown from the crate. You also need the x64 Microsoft Visual
-C++ runtime to run Bown.
+To build Bown, install Rust 1.96.0 or later and the Microsoft C++ build tools
+(MSVC). To run Bown, install the x64 Microsoft Visual C++ runtime.
 
-The [bown crate on crates.io](https://crates.io/crates/bown) includes both the
-CLI and the Rust library. Install the latest published version and check
-which version you have.
+The [bown crate on crates.io](https://crates.io/crates/bown) contains the
+command-line interface (CLI) and the Rust library. Install the latest
+published version. Then check the version number.
 
 ```powershell
 cargo install bown --locked
 bown --version
 ```
 
-To build the CLI from this checkout, run `cargo install --path workspace/bown --locked`
-from the repository root. For this build, `bown --version` reports `bown 0.0.2`.
+To install the CLI from this checkout, run `cargo install --path workspace/bown --locked`
+from the repository root. For this build, `bown --version` shows `bown 0.0.2`.
 
-## Package your app
+<a name="package-your-app"></a>
 
-Build your app first. This example uses an existing `project` folder containing
-`Demo.exe`. Run the commands from the folder that contains `project`.
+## Package your application
 
-1. Create a release configuration.
+Build your application first. This example uses `Demo.exe` in the `project`
+directory. Run the commands from the parent directory of `project`.
+
+1. Create a configuration file.
 
    ```powershell
    bown init --config project/bown-release.toml --name "Demo App" --app-version 1.2.3 --executable Demo.exe
    ```
 
-2. Edit `project/bown-release.toml` to list the files you need to ship, such as
-   images, DLLs and license notices. Use paths relative to the configuration
-   file. Bown adds only the extra files you list.
-3. Package the app into a new folder outside `project` and check the result.
+2. In `project/bown-release.toml`, list each required resource, DLL and license
+   notice. Source paths are relative to the directory that contains the
+   configuration file. Bown includes only the files you list.
+3. Package the application in a new directory outside `project`.
 
    ```powershell
    bown package --config project/bown-release.toml --output candidate
+   ```
+
+4. Compare the ZIP archive with the inventory.
+
+   ```powershell
    bown verify --inventory candidate/inventory.json
    ```
 
-The output contains an unsigned ZIP (`candidate.zip`) and an inventory
-(`inventory.json`) that records what's in it. Verification checks the ZIP
-against the inventory without running the app. It can't tell you who made
-the ZIP or whether the app is safe. Extract it and test the app separately.
+The `candidate` directory contains the unsigned ZIP archive (`candidate.zip`)
+and its inventory (`inventory.json`). The inventory lists the files in the
+archive. `bown verify` checks the archive without running the application.
+The check cannot identify the publisher or show that the application is safe
+to run. Test the extracted application separately.
 
-Bown handles packaging and verification. Building, signing, installing and
-publishing the app are separate steps.
+Use separate tools to build, sign, install and publish the application.
 
 ## Learn more
 
@@ -60,6 +68,7 @@ publishing the app are separate steps.
 
 ## Develop Bown
 
-The CLI and library live in [`workspace/bown`](workspace/bown/). The private
-[developer package](workspace/dev/README.md) contains release tools and tests.
-Run `just` to list commands and `just test` to run the full test suite.
+The [`workspace/bown`](workspace/bown/) directory contains the CLI and the
+Rust library. The private [developer package](workspace/dev/README.md)
+contains the release tools and tests. Run `just` to list the commands.
+Use `just test` for the regular test suite. Run the desktop checks separately.

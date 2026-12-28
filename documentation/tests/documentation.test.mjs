@@ -7,6 +7,11 @@ const { workspace } = Bun.TOML.parse(
   await Bun.file(new URL("../../workspace/Cargo.toml", import.meta.url)).text(),
 );
 const bownVersion = workspace.package.version;
+const installReadmes = ["../../README.md", "../../workspace/bown/README.md"];
+const readmes = new Map();
+for (const path of [...installReadmes, "../README.md"]) {
+  readmes.set(path, await Bun.file(new URL(path, import.meta.url)).text());
+}
 
 const sections = {
   guides: ["getting-started", "runtime-files", "windows-gpui"],
@@ -44,6 +49,8 @@ function pageAt(path) {
           links: [],
           images: [],
           sidebar: [],
+          intro: "",
+          description: "",
           canonical: null,
           socialImage: null,
         };
@@ -60,6 +67,24 @@ function pageAt(path) {
           .on("#nd-sidebar a[href]", {
             element: (element) =>
               page.sidebar.push(element.getAttribute("href")),
+          })
+          .on(
+            path === "/"
+              ? '#hero-heading, [aria-labelledby="hero-heading"] p'
+              : "p",
+            {
+              element: () => {
+                page.intro += " ";
+              },
+              text: (chunk) => {
+                page.intro += chunk.text;
+              },
+            },
+          )
+          .on('meta[name="description"]', {
+            element: (element) => {
+              page.description = element.getAttribute("content");
+            },
           })
           .on('link[rel="canonical"]', {
             element: (element) => {
@@ -114,13 +139,45 @@ test("the home page and manual show the workspace version", async () => {
   }
 });
 
+test("product pages and READMEs describe the toolkit and its supported platform", async () => {
+  const description =
+    "Bown is a command-line toolkit for GPUI developers. " +
+    `Bown ${bownVersion} supports Windows x64 only. ` +
+    "It packages prebuilt applications into unsigned ZIP archives and verifies their contents offline.";
+
+  function checkScope(copy, source) {
+    expect(copy.replace(/\s+/g, " "), source).toContain(description);
+  }
+
+  for (const [path, readme] of readmes) {
+    const [intro] = readme.split(/^## /m, 1);
+    checkScope(intro, path);
+  }
+
+  for (const path of [
+    "/",
+    "/docs",
+    "/docs/project/status",
+    "/docs/project/roadmap",
+  ]) {
+    const { intro, description: metadata } = await pageAt(path);
+    checkScope(intro, path);
+    if (path === "/") {
+      expect(metadata, "home page metadata").toBe(description);
+    } else {
+      const markdown = await fetch(`${baseUrl}${path}.md`);
+      checkScope(await markdown.text(), `${path}.md`);
+    }
+  }
+});
+
 test("installation guidance distinguishes crates.io from a checkout", async () => {
   const command = "cargo install bown --locked";
   const checkout = "cargo install --path workspace/bown --locked";
   const checkoutVersion = `bown ${bownVersion}`;
   const registry = "https://crates.io/crates/bown";
-  for (const path of ["../../README.md", "../../workspace/bown/README.md"]) {
-    const readme = await Bun.file(new URL(path, import.meta.url)).text();
+  for (const path of installReadmes) {
+    const readme = readmes.get(path);
     expect(readme, path).toContain(command);
     expect(readme, path).toContain(checkout);
     expect(readme, path).toContain(checkoutVersion);
@@ -199,8 +256,7 @@ test("the Data Lattice artwork is an accessible link to the starting guide", asy
     .text();
   expect(artwork).toEqual({
     href: "/docs/guides/getting-started",
-    label:
-      "Open the Getting Started guide. Focus the artwork to bring the sine lattice into focus.",
+    label: "Open the Getting started guide",
   });
 });
 

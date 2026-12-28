@@ -1,6 +1,6 @@
 ---
 title: bown verify
-description: Compare an archive with its supplied inventory without extracting or executing it.
+description: Check a ZIP archive against its inventory without extracting or running any files.
 ---
 
 ## Usage
@@ -9,73 +9,97 @@ description: Compare an archive with its supplied inventory without extracting o
 bown verify --inventory <FILE>
 ```
 
+This example uses the `candidate café` directory that [bown package](/docs/reference/package) created.
+Run the command from the parent directory of `candidate café`.
+
 ```powershell
 bown verify --inventory "candidate café/inventory.json"
 ```
 
-Run this example from the parent of a `candidate café` directory produced by [bown package](/docs/reference/package). The [getting-started guide](/docs/guides/getting-started) shows the complete workflow.
+See the [getting-started guide](/docs/guides/getting-started) for the full procedure.
 
 ## Required flag
 
 ### `--inventory <FILE>`
 
-An existing version-1 JSON inventory. Specify its path relative to the process working directory or use an absolute path. This flag has no default. The ZIP must be the safe regular sibling named by the inventory's `artifact.filename`; that name resolves from the inventory directory.
+Specify the path to an existing version-1 JSON inventory. Use an absolute path or a path relative to the working directory.
+This flag has no default value.
 
-The archive filename follows the [archive naming rules](/docs/reference/configuration#archive-destinations), contains no `/`, and cannot equal `inventory.json` or the supplied inventory's basename under ASCII case-insensitive comparison. Verification can read a renamed inventory or archive when the recorded filename still identifies a distinct sibling.
+The `artifact.filename` field in the inventory must name the ZIP archive.
+The ZIP archive must be a separate regular file in the same directory as the inventory.
+Bown rejects symbolic links and Windows reparse points in either path.
 
-Verification opens both files read-only. It creates no application files, extracts no entries and never interprets archive paths as filesystem locations to access.
+The ZIP archive filename must meet the [archive naming rules](/docs/reference/configuration#archive-destinations). It cannot contain `/`.
+It must differ from both `inventory.json` and the actual inventory filename. Bown ignores ASCII case for these comparisons.
+Bown can read either file after a rename if `artifact.filename` still identifies the separate ZIP archive in that directory.
+
+Bown opens both files for reading only. It does not create application files, extract entries or run the application.
+It never uses paths inside the ZIP archive to access files on disk.
 
 ## Checks
 
-Verify compares the archive's recorded size and SHA-256, its exact regular-file path set, the executable reference, and every payload size and SHA-256 digest. It also checks payload CRC-32 values. It streams bytes in fixed-size chunks and enforces limits while reading, then rechecks the whole archive before reporting success.
+Bown compares the size and SHA-256 digest of the ZIP archive with the values in the inventory.
+The paths of all regular files must match the inventory exactly. The executable path must identify one of these files.
+Bown checks the size, SHA-256 digest and CRC-32 value of each payload file.
 
-It rejects:
+Bown reads the data in fixed-size blocks. It enforces the limits as it reads.
+Before it reports success, Bown checks the size and SHA-256 digest of the entire ZIP archive again.
 
-- Unknown inventory fields and unsupported schema versions.
-- Unsafe or colliding paths, duplicate entries, and missing or extra payloads.
-- Malformed or encrypted archives, symlink-style entries and other non-regular entries.
-- Directory entries, data descriptors and unsupported ZIP flags.
-- Disagreement between local and central ZIP headers.
-- Malformed or conflicting Unicode Path names and extra fields outside the
+Each of these conditions causes verification to fail.
+
+- Unknown inventory fields or unsupported schema versions.
+- Unsafe or conflicting paths or duplicate entries.
+- Missing or extra payload files.
+- A malformed or encrypted ZIP archive.
+- Directory entries, symbolic link entries or other entries that do not represent regular files.
+- Data descriptors or unsupported ZIP flags.
+- Local and central ZIP headers that disagree on paths, flags, compression methods, CRC-32 values or sizes.
+- Malformed or conflicting Unicode Path names or extra fields outside the
   [supported filename/metadata contract](/docs/reference/package-format#filename-representations-and-extra-fields).
-- Compression modes outside Bown's version-1 stored-file contract.
-- Overlapping payloads, prepended or trailing bytes, gaps and unreferenced local records.
-- Directory sizes, offsets or counts that disagree with physical records,
-  malformed end-record chains and inconsistent classic/ZIP64 declarations.
-- Oversized inventories, archives or payloads, and inconsistent byte counts.
+- Any compression method other than the version-1 stored method (no compression).
+- Overlapping payloads, bytes before or after the ZIP archive, gaps or unreferenced local records.
+- Central directory sizes, offsets or counts that do not match the physical records.
+- A malformed sequence of end records or conflicting classic ZIP and ZIP64 values.
+- An inventory, ZIP archive or payload that exceeds its size limit, or inconsistent byte counts.
 
-The [directory/end-record contract](/docs/reference/package-format#directory-and-end-records)
-supports single-disk classic ZIP and ZIP64 without repairing inconsistent offsets.
+Bown supports single-disk classic ZIP and ZIP64 archives. It does not repair inconsistent offsets.
+See the [directory/end-record contract](/docs/reference/package-format#directory-and-end-records) for details.
 
-The producer version is validated as SemVer and recorded separately from the
-application version.
+The inventory records the Bown producer version separately from the application version.
+Bown checks that the producer version uses SemVer format.
 
 ## Limits
 
-The [archive and inventory reference](/docs/reference/package-format#read-limits) defines the inventory, archive-entry and byte limits. Verification enforces those limits on both recorded sizes and actual bytes.
+The [archive and inventory reference](/docs/reference/package-format#read-limits) gives the limits on inventory size, ZIP entry count and byte counts.
+Bown checks both the recorded sizes and the number of bytes it reads.
 
 ## Success and failure
 
-Success returns exit 0 and reports that recorded integrity matches the supplied inventory. Missing or invalid arguments, malformed input, read failures and mismatches return exit 2. `--help` prints command help and exits 0. On failure, obtain the expected candidate again or investigate the discrepancy; changing the inventory to fit an unexpected archive does not recover trust.
+On success, Bown reports that the ZIP archive matches the supplied inventory. It returns exit code 0.
+Bown returns exit code 2 for missing or invalid arguments, malformed input, read errors or mismatches.
+With `--help`, Bown prints command help and returns exit code 0.
 
-The inventory is unsigned. Someone who replaces both files can create a matching pair. Use an independently trusted record when publisher identity matters. Verify does not establish runtime portability, installability or safety to execute.
+If verification fails, investigate the cause. You can also obtain the expected candidate again.
+Do not change the inventory to match an unexpected ZIP archive. This change cannot establish trust.
 
-Verification makes no network requests after the CLI and its runtime
-dependencies are provisioned. Fresh check results are recorded under
-[Validation records](/docs/validation).
+The inventory is unsigned. Anyone who replaces both files can make them match.
+To check the identity of the publisher, use a record from an independent, trusted source.
+Verification does not show that you can install the application, run it in another environment or run it safely.
+
+After you install the CLI and its runtime dependencies, verification makes no network requests.
+See [Validation records](/docs/validation) for the check results.
 
 ## Rust example
 
-Bown 0.0.2 includes `workspace/bown/examples/verify.rs`. It calls
-`bown::verify` with the inventory path as its only argument. From the
-repository root, run the example with the path to your inventory. Keep the
-ZIP in the same directory as the inventory.
+Bown 0.0.2 includes `workspace/bown/examples/verify.rs`.
+The example calls `bown::verify` with the inventory path as its only argument.
+Keep the ZIP archive in the same directory as the inventory.
+Run the example from the repository root with the path to your inventory.
 
 ```powershell
 cargo run --manifest-path workspace/Cargo.toml --locked -p bown --no-default-features --example verify -- "candidate café/inventory.json"
 ```
 
-On success, the example prints the archive name, byte count and file count.
-The example exits with code 1 if verification fails and code 2 if you supply
-the wrong number of arguments. For the CLI exit codes, see
-[Success and failure](#success-and-failure).
+On success, the example prints the ZIP archive name, byte count and file count.
+The example returns exit code 1 if verification fails. It returns exit code 2 if you supply the wrong number of arguments.
+See [Success and failure](#success-and-failure) for the CLI exit codes.

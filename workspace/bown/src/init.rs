@@ -8,33 +8,36 @@ use std::path::PathBuf;
 #[cfg(all(test, windows))]
 mod tests;
 
-/// Application identity and executable mapping for [`initialize`].
+/// Application name, version, paths and target for [`initialize`].
 ///
-/// Both mapping paths use `/` separators. Each component must be a valid
-/// Windows name of at most 180 UTF-8 bytes. Empty components, `.` and `..`
-/// are rejected.
+/// Use `/` as the separator in the source and destination paths. Each
+/// component must be a valid Windows name of at most 180 UTF-8 bytes.
+/// Bown rejects empty components, `.` and `..`.
 #[derive(Debug)]
 pub struct InitOptions {
-    /// New TOML file, absolute or relative to the working directory. Supply a
-    /// Unicode path with an existing parent and an explicit filename.
+    /// Unicode path to a new TOML configuration file in an existing directory.
+    /// Use an absolute path or a path relative to the working directory.
+    /// Include the filename.
     pub config_path: PathBuf,
-    /// Application name (1–64 ASCII bytes). Use letters, digits, internal
-    /// spaces, `.`, `_` or `-`, with at least one letter or digit.
+    /// Application name (1 to 64 ASCII bytes). Use only letters, digits,
+    /// internal spaces, `.`, `_` and `-`. Include at least one letter or digit.
     pub name: String,
-    /// Application version in SemVer format, up to 128 bytes (e.g. `1.2.3`).
+    /// Application version in SemVer format, for example `1.2.3`. The limit is 128 bytes.
     pub app_version: String,
-    /// Prebuilt executable relative to the **configuration directory**, such
-    /// as `build/Demo.exe`. The path may contain up to 1,024 UTF-8 bytes.
+    /// Path to the prebuilt executable relative to the **configuration directory**,
+    /// for example `build/Demo.exe`. The limit is 1,024 UTF-8 bytes.
     pub executable: String,
-    /// Path from the ZIP root, up to 240 bytes of ASCII letters, digits,
-    /// spaces, `.`, `_`, `-` and `/`. `None` uses the source filename alone;
-    /// set this explicitly if that name falls outside the allowed character set.
+    /// Path from the root of the ZIP archive. The limit is 240 bytes.
+    /// Use only ASCII letters, digits, spaces, `.`, `_`, `-` and `/`.
+    /// With `None`, Bown uses the source filename. Specify a destination
+    /// if the filename contains other characters.
     pub destination: Option<String>,
     /// Release target. Set this to `x86_64-pc-windows-msvc`.
     pub target: String,
 }
 
-/// Configuration created by [`initialize`]. Dropping the receipt leaves the file in place.
+/// Details of the configuration file that [`initialize`] created.
+/// If you drop the receipt, the file stays in place.
 #[derive(Debug)]
 pub struct InitReceipt {
     /// Application name written to the configuration.
@@ -44,7 +47,7 @@ pub struct InitReceipt {
     /// Absolute path to the new TOML file, suitable for [`crate::package()`].
     pub config_path: PathBuf,
     /// Failure to remove the staging directory after creating the file.
-    /// The configuration is usable; do not retry initialization for this warning.
+    /// You can use the configuration file. Do not repeat initialization for this warning.
     pub cleanup_warning: Option<CleanupFailure>,
 }
 
@@ -63,17 +66,19 @@ impl PreparedConfiguration {
 
 /// Create a version-1 TOML configuration for a prebuilt Windows x64 application.
 ///
-/// Checks the source file's PE32+ structure without running or moving it. The
-/// new configuration maps only the main executable. Add a `[[files]]` entry
-/// for each resource, DLL or notice before calling [`crate::package()`].
+/// Bown checks the PE32+ structure of the executable. It does not run or move
+/// the executable. The new configuration file maps only the main executable.
 /// Check [`InitReceipt::cleanup_warning`] even on success.
+/// Before you call [`crate::package()`], add a `[[files]]` entry for each
+/// resource, DLL or notice.
 ///
 /// # Errors
 ///
-/// Returns an error for invalid options, an unreadable or unsupported executable
-/// (including a DLL or a file over 2 GiB), an existing configuration path, or
-/// failure to write or finalize the file. If cleanup also fails during abort,
-/// the error contains an [`OperationFailure`](crate::OperationFailure).
+/// The function returns an error if an option is invalid or the configuration
+/// path already exists. It rejects unreadable or unsupported executables,
+/// including DLLs and files larger than 2 GiB. It also returns an error if
+/// it cannot write the file or move it to the final path. If cleanup also
+/// fails, the error contains an [`OperationFailure`](crate::OperationFailure).
 pub fn initialize(options: InitOptions) -> anyhow::Result<InitReceipt> {
     prepare(options)?.commit()
 }

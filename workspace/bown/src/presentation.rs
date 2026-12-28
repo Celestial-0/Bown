@@ -276,7 +276,8 @@ mod tests {
             target: "x86_64-pc-windows-msvc".into(),
         })
         .unwrap();
-        let output = area.path().join("candidate");
+        // Give the caller and the receipt different spellings of the same path.
+        let output = area.path().join(".").join("candidate");
         let receipt = bown::package(&config, &output).unwrap();
         let archive = fs::read(&receipt.archive_path).unwrap();
         let inventory = fs::read(&receipt.inventory_path).unwrap();
@@ -291,7 +292,9 @@ mod tests {
             );
             let message = format!("{error:#}");
             assert!(message.contains("candidate was created"), "{message}");
-            assert!(message.contains(&output.display().to_string()), "{message}");
+            for path in [&receipt.archive_path, &receipt.inventory_path] {
+                assert!(message.contains(&path.display().to_string()), "{message}");
+            }
         }
         drop(receipt);
         assert_eq!(fs::read(output.join("candidate.zip")).unwrap(), archive);

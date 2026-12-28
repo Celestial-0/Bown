@@ -14,11 +14,11 @@ use rawzip::{FileReader, RangeReader, ReaderAt};
 use std::io::{Read, sink};
 use std::path::Path;
 
-/// Result of a successful [`verify()`] call. It describes the bytes read during
-/// the check; either file can change after the call returns.
+/// Result of a successful call to [`verify()`]. The report describes the bytes
+/// that Bown read. Either file can change after the function returns.
 #[derive(Debug)]
 pub struct IntegrityReport {
-    /// ZIP filename recorded in the inventory, relative to its directory.
+    /// Name of the ZIP archive in the same directory as the inventory.
     pub archive_filename: String,
     /// Size of the entire ZIP in bytes, including archive metadata.
     pub archive_size_bytes: u64,
@@ -28,23 +28,27 @@ pub struct IntegrityReport {
 
 /// Check a release archive against its unsigned version-1 JSON inventory.
 ///
-/// Pass the inventory path (absolute or relative to the working directory),
-/// for example [`crate::PackageReceipt::inventory_path`]. The inventory's
-/// `artifact.filename` must name a separate regular file in the same directory.
-/// Bown opens both files read-only and never extracts or executes entries.
+/// Supply the path to the inventory, for example [`crate::PackageReceipt::inventory_path`].
+/// Use an absolute path or a path relative to the working directory.
+/// The `artifact.filename` field must name a separate regular file in the
+/// same directory. Bown opens both files for reading only. It does not extract
+/// or run any files.
 ///
-/// Checks the ZIP structure, exact set of payload paths, and the size and
-/// SHA-256 digest of the archive and each file. This does not repeat the PE
-/// check or establish that the application runs safely. Anyone who can replace
-/// the inventory and ZIP together can make them match. A successful check
-/// does not authenticate the publisher.
+/// Bown checks the ZIP structure and compares all file paths with the inventory.
+/// It checks the size and SHA-256 digest of the archive and each file.
+/// It does not repeat the PE check.
+///
+/// Anyone who replaces both the inventory and the archive can make them match.
+/// A match cannot identify the publisher or show that the application is safe to run.
 ///
 /// # Errors
 ///
-/// Returns an error if either file cannot be read, the inventory or ZIP is
-/// malformed or unsupported, or the recorded paths, sizes or digests disagree.
-/// The inventory is limited to 1 MiB. The ZIP must fit within 4 GiB plus 1 MiB
-/// of metadata and meet the payload limits of [`crate::package()`].
+/// The function returns an error if it cannot read either file or if the
+/// format is invalid or unsupported. It also returns an error if the paths,
+/// sizes or digests do not match.
+///
+/// The inventory size limit is 1 MiB. The archive size limit is 4 GiB plus
+/// 1 MiB for metadata. The payload limits of [`crate::package()`] also apply.
 pub fn verify(inventory_path: &Path) -> anyhow::Result<IntegrityReport> {
     ReadOnlyArchive::open(inventory_path)?.verify()
 }

@@ -2,6 +2,21 @@ use super::EXPECTED_BOWN_VERSION;
 use crate::support::bown;
 
 #[test]
+fn short_and_long_help_describe_the_toolkit_and_its_supported_platform() {
+    let description = format!(
+        "Bown is a command-line toolkit for GPUI developers.\n\n\
+         Bown {EXPECTED_BOWN_VERSION} supports Windows x64 only. \
+         It packages prebuilt applications into unsigned ZIP archives and verifies their contents offline.\n\n"
+    );
+    for flag in ["-h", "--help"] {
+        let output = bown(&[flag]);
+        assert!(output.status.success());
+        let help = String::from_utf8_lossy(&output.stdout);
+        assert!(help.starts_with(&description), "{flag}: {help}");
+    }
+}
+
+#[test]
 fn version_and_help_describe_the_current_supported_commands() {
     let version = bown(&["--version"]);
     assert!(version.status.success());
@@ -15,12 +30,14 @@ fn version_and_help_describe_the_current_supported_commands() {
     assert!(help.status.success());
     assert!(help.stderr.is_empty());
     let help = String::from_utf8_lossy(&help.stdout);
-    assert!(help.contains("package"));
-    assert!(help.contains("explicit runtime files"));
+    assert!(help.contains("\n  package "));
+    assert!(help.contains("List each runtime file in the configuration file"));
     assert!(!help.contains("Runtime-file mappings, initialization"));
     assert!(help.contains("\n  verify "));
     assert!(help.contains("\n  init "));
-    assert!(help.contains("Bown supports `init`, `package` and `verify`"));
+    for command in ["init", "package", "verify"] {
+        assert!(help.contains(&format!("`bown {command}`")));
+    }
     assert!(!help.contains("Initialization, signing"));
     assert!(!help.contains("\n  sign "));
     assert!(!help.contains("\n  ship "));
@@ -38,8 +55,8 @@ fn version_and_help_describe_the_current_supported_commands() {
     ] {
         assert!(init_help.contains(flag));
     }
-    assert!(init_help.contains("relative to the CONFIG directory"));
-    assert!(init_help.contains("independent from the Bown CLI version"));
+    assert!(init_help.contains("relative to the configuration directory"));
+    assert!(init_help.contains("independent of the Bown version"));
 
     let package_help = bown(&["package", "--help"]);
     assert!(package_help.status.success());

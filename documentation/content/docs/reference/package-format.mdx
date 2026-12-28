@@ -1,128 +1,123 @@
 ---
 title: Archive and inventory
-description: The version-1 ZIP layout, JSON inventory, deterministic bytes and verification limits.
+description: The ZIP archive layout, JSON inventory, deterministic output and verification limits for version 1.
 ---
 
 ## Candidate layout
 
-A successful package creates a new directory containing exactly `candidate.zip` and `inventory.json`. The inventory stays outside the ZIP so it can record the archive's final digest without a circular self-hash.
+When packaging succeeds, Bown creates a new directory. It contains only `candidate.zip` and `inventory.json`.
+
+Bown keeps the inventory outside the ZIP archive. This lets Bown record the final digest of the ZIP archive without hashing the inventory itself.
 
 ## ZIP entries
 
-The ZIP contains one stored (uncompressed) regular-file entry per declared mapping, ordered by normalized destination in ascending ASCII byte order. Case is preserved. It has no directory entries.
+The ZIP archive contains one regular file entry for each mapping in the configuration file. Bown stores each entry without compression. It preserves case and sorts the normalized destinations in ascending ASCII byte order. The ZIP archive has no directory entries.
 
-Every entry has DOS timestamp `1980-01-01 00:00:00` and Unix regular-file mode `0644`. Source timestamps and filesystem permissions are not inherited.
+Bown sets the DOS timestamp of each entry to `1980-01-01 00:00:00`. It sets the Unix regular file mode to `0644`. It does not copy timestamps or file system permissions from the source files.
 
 ## Filename representations and extra fields
 
-Verification requires identical canonical raw filenames in local and central ZIP
-headers. Each header may also contain one Info-ZIP Unicode Path field (`0x7075`),
-but it must use version 1, contain the correct CRC-32 of the raw filename, and
-encode that exact filename as UTF-8. A matching field may appear in either or
-both headers, with or without the UTF-8 filename flag. Different safe names,
-traversal names, invalid UTF-8, stale CRCs, unknown versions and duplicate Unicode
-Path fields fail verification. Alternate names are never normalized into acceptance.
+The local and central ZIP headers must contain identical canonical raw filenames. Each header can also contain one Info-ZIP Unicode Path field (`0x7075`). This field must meet all three requirements.
 
-Every extra-field area must have complete header/length/body framing. The
-version-1 verifier supports these other field IDs:
+- It must use version 1.
+- It must contain the correct CRC-32 of the raw filename.
+- It must encode that exact filename in UTF-8.
 
-- ZIP64 sizes and offsets: `0x0001`.
-- NTFS and extended timestamps: `0x000a`, `0x5455`.
-- Info-ZIP Unix timestamps and ownership: `0x5855`, `0x7855`, `0x7875`.
-- Unicode comments and Java JAR markers: `0x6375`, `0xcafe`.
-- Data-stream/Android alignment and Open Packaging growth hints: `0xa11e`, `0xd935`, `0xa220`.
+One or both headers can contain a matching field. The UTF-8 filename flag is optional in each case.
 
-ZIP64 values retain the existing size/offset and payload consistency checks.
-Other supported metadata values are not applied or validated; only their outer
-framing is checked. Local and central metadata need not be byte-identical.
+Bown rejects a different filename even if that name is safe. It does not normalize alternate names to make them match. It also rejects path traversal, invalid UTF-8, stale CRCs, unknown versions and duplicate Unicode Path fields.
 
-All other extra-field IDs are unsupported. This bounded ZIP contract does not
-ignore unknown extensions: some define other filename, encoding or link
-representations. Adding support requires checking those semantics first.
-Successful verification does not guarantee the behavior of an arbitrary extractor.
+Each extra-field area must contain only complete fields. Each field must have a header, a length and a body. The version 1 verifier also supports the following field IDs.
+
+- `0x0001` for ZIP64 sizes and offsets.
+- `0x000a` and `0x5455` for NTFS and extended timestamps.
+- `0x5855`, `0x7855` and `0x7875` for Info-ZIP Unix timestamps and ownership.
+- `0x6375` and `0xcafe` for Unicode comments and Java JAR markers.
+- `0xa11e`, `0xd935` and `0xa220` for data-stream alignment, Android alignment and Open Packaging growth hints.
+
+Bown checks ZIP64 sizes and offsets for consistency with the ZIP archive and its payload. For the other metadata fields in this list, Bown checks only the outer framing. It does not apply or validate their values. Local and central metadata can differ at the byte level.
+
+Bown rejects all other extra-field IDs. Some extensions define other ways to represent filenames, encodings or links. A successful check cannot tell you how another tool will extract the files.
 
 ## Directory and end records
 
-The central directory must immediately follow the complete, contiguous local
-records. Its declared offset, byte length and file count must describe the
-physical records exactly. Gaps, unreferenced bytes, repaired offsets and
-inconsistent counts fail verification, even when payload measurements match.
+The local records must be complete and contiguous. The central directory must immediately follow the last local record. Its declared offset, byte length and file count must match the physical records exactly.
 
-Classic ZIP and ZIP64 end records are supported, including optional ZIP64 end
-records when classic fields still fit. Every non-sentinel classic value must
-agree with ZIP64. The directory, ZIP64 end record, locator and classic end record
-must be adjacent, and the locator must address the physical ZIP64 record.
-Multi-disk archives, overflow and out-of-bounds ranges are unsupported.
-Every central file header must also identify disk zero. A ZIP64 disk sentinel
-requires exactly one complete disk override, whose value must be zero.
+Bown rejects gaps, unreferenced bytes, repaired offsets and inconsistent counts. These checks apply even when the payload measurements match.
 
-Entry and archive comments remain metadata. One correctly framed central-directory
-digital-signature record may follow the file records; its bytes count toward the
-directory extent. Bounded ZIP64 extensible-sector bytes may occur within the
-declared ZIP64 end-record length. These metadata bodies are not interpreted or
-authenticated and do not establish publisher identity.
+Bown supports classic ZIP and ZIP64 end records. A ZIP archive can include ZIP64 end records even when all values fit in the classic fields. Each classic value that is not a sentinel must match its ZIP64 value.
+
+For ZIP64, the central directory, ZIP64 end record, locator and classic end record must be adjacent in that order. The locator must point to the physical ZIP64 end record.
+
+Bown rejects ZIP archives that span multiple disks. It also rejects overflow and out-of-bounds ranges. Each central file header must identify disk zero. A ZIP64 disk sentinel requires exactly one complete disk override. Its value must be zero.
+
+Entry comments and ZIP archive comments are metadata. The central directory can contain one correctly framed digital-signature record after the file records. The directory length includes the bytes of that record. The ZIP64 end record can include an extensible sector. Its bytes must fit within the declared length of the end record.
+
+Bown does not interpret or authenticate the contents of this metadata. The metadata does not prove the identity of the publisher.
 
 ## Inventory fields
 
-The schema-version-1 JSON inventory requires these fields. Unknown fields fail validation, including unknown fields inside nested objects.
+Schema version 1 requires the following fields in the JSON inventory. Bown rejects unknown fields, including unknown fields in nested objects.
 
-- `schema_version`: integer `1`.
-- `application.name` and `application.version`: the application identity, using the [configuration rules](/docs/reference/configuration#application-and-target).
-- `target`: `"x86_64-pc-windows-msvc"`.
-- `artifact.kind`: `"zip"`.
-- `artifact.filename`: a distinct safe sibling filename. Packaging writes `"candidate.zip"`; verification uses the filename recorded here.
-- `artifact.size_bytes`: the nonzero final archive size as an unsigned integer.
-- `artifact.sha256`: the final archive's SHA-256 digest.
-- `artifact.signed`: `false`. A value of `true` is unsupported by this inventory contract.
-- `executable`: the exact, case-sensitive archive destination of one payload file.
-- `payload`: one record per mapped file, each containing `path`, unsigned integer `size_bytes` and `sha256`. Packaging writes these records in ascending ASCII path order.
-- `producer.name`: `"bown"`.
-- `producer.version`: the version of Bown that wrote the inventory, in SemVer format. Bown 0.0.2 writes `"0.0.2"`.
+- `schema_version` must be the integer `1`.
+- `application.name` and `application.version` identify the application. Both must follow the [configuration rules](/docs/reference/configuration#application-and-target).
+- `target` must be `"x86_64-pc-windows-msvc"`.
+- `artifact.kind` must be `"zip"`.
+- `artifact.filename` must be a safe filename in the same directory as the inventory. It must differ from the inventory filename. Bown writes `"candidate.zip"` when it creates the package. During verification, Bown uses the filename in this field.
+- `artifact.size_bytes` gives the final size of the ZIP archive in bytes. It must be a nonzero unsigned integer.
+- `artifact.sha256` gives the SHA-256 digest of the final ZIP archive.
+- `artifact.signed` must be `false`. This schema does not support `true`.
+- `executable` must match the destination of one payload file in the ZIP archive exactly. The comparison is case-sensitive.
+- `payload` contains one record for each mapped file. Each record contains `path`, `size_bytes` and `sha256`. The `size_bytes` value must be an unsigned integer. Bown writes the records in ascending ASCII path order.
+- `producer.name` must be `"bown"`.
+- `producer.version` identifies the version of Bown that wrote the inventory. The value must use SemVer format. Bown 0.0.2 writes `"0.0.2"`.
 
-Every SHA-256 value is exactly 64 lowercase hexadecimal characters. Payload paths follow the [archive-destination rules](/docs/reference/configuration#archive-destinations) and must be unique under ASCII case-insensitive comparison, without file/directory prefix conflicts. The payload must contain between 1 and 1,024 records. Empty additional files are valid.
+Each SHA-256 value must contain exactly 64 lowercase hexadecimal characters. The payload must contain 1 to 1,024 records. Additional files can be empty.
 
-The producer serializes fields as UTF-8 pretty JSON without a trailing newline.
-The producer object must identify Bown, and unknown fields are rejected.
-`bown verify` accepts an otherwise valid inventory with different JSON
-formatting, field order or payload record order.
+Payload paths must follow the [archive-destination rules](/docs/reference/configuration#archive-destinations). Each path must be unique when Bown ignores ASCII letter case. A file path cannot also be a directory prefix of another path.
 
-The inventory describes exactly the archive's regular-file payload. It contains no source-machine paths and is not an update feed.
+Bown writes indented JSON in UTF-8 without a trailing newline. The `producer` object must identify Bown. Bown rejects unknown fields in this object. If the inventory is otherwise valid, `bown verify` accepts different JSON formatting, field order or payload record order.
+
+The inventory describes the exact set of regular files in the ZIP archive. It contains no paths from the source computer. It does not serve as an update feed.
 
 ## Deterministic output
 
-With the same Bown implementation and dependency lock, equal staged bytes at
-the same exact destinations produce identical ZIP bytes.
+With the same Bown implementation and dependency lock, the following conditions give byte-for-byte identical ZIP archives.
 
-For Bown to write identical inventory bytes, the destination selected as the
-main executable must also match, along with the application name and version,
-target and producer version. Mapping order and source timestamps do not
-affect either file.
+- The staged bytes of each file are identical.
+- Each file has exactly the same destination.
 
-For example, suppose you map one executable to both `Demo.exe` and
-`bin/Demo.exe`. Switching which copy is the main executable changes only the
-inventory's `executable` field. The ZIP bytes stay the same and both pairs
-pass `bown verify`.
+For identical inventory bytes, the following values must also match.
 
-These guarantees apply to packaging. Application builds, future ZIP-library
-versions and future timestamped signatures can produce different bytes.
+- The destination of the main executable.
+- The application name and version.
+- The target.
+- The producer version.
+
+Mapping order and source timestamps do not affect either file.
+
+For example, you can map one executable to both `Demo.exe` and `bin/Demo.exe`. If you change which copy is the main executable, only the `executable` field in the inventory changes. The ZIP archive bytes stay the same. Both pairs of files pass `bown verify`.
+
+These guarantees apply to packaging. Application builds, future versions of the ZIP library and future timestamped signatures can produce different bytes.
 
 ## Read limits
 
-- Inventory: 1 MiB (1,048,576 bytes).
-- Archive entries: 1 to 1,024 regular files, matching the inventory payload exactly.
-- Each payload: at most 2 GiB (2,147,483,648 bytes).
-- Total uncompressed payload: at most 4 GiB (4,294,967,296 bytes).
-- ZIP file: at most 4 GiB plus 1 MiB for archive metadata (4,296,015,872 bytes).
+- The inventory can be up to 1 MiB (1,048,576 bytes).
+- The ZIP archive must contain 1 to 1,024 regular files. These files must match the inventory payload exactly.
+- Each payload file can be up to 2 GiB (2,147,483,648 bytes).
+- The total uncompressed payload can be up to 4 GiB (4,294,967,296 bytes).
+- The ZIP archive can be up to 4 GiB plus 1 MiB for metadata (4,296,015,872 bytes in total).
 
-Verification streams payload bytes in fixed-size chunks and checks actual bytes against the limits. It rejects oversized or inconsistent input instead of relying on claimed sizes or allocating unbounded memory.
+Bown reads the payload in fixed-size chunks. It checks the actual byte counts against the limits. It rejects oversized or inconsistent input. It does not rely on declared sizes or allocate unbounded memory.
 
 ## Integrity and trust
 
-[bown verify](/docs/reference/verify) checks the archive digest, physical ZIP structure and exact payload set against the supplied inventory. It reads without extracting or executing files.
+[bown verify](/docs/reference/verify) checks the structure of the ZIP archive. It compares the archive digest and the contents of each file with the inventory. It does not extract or run the files.
 
-The fixed timestamps, `0644` permissions and sorted order above describe Bown's output. Verification checks supported regular-file types, physical consistency and recorded bytes. It does not require those exact timestamps, permission bits or entry order, and it does not repeat initialization's PE-structure check.
+Bown writes fixed timestamps, `0644` permissions and sorted entries. Verification requires regular files but does not require those exact timestamps, permission bits or entry order. It does not repeat the PE structure check from initialization.
 
-The ZIP and inventory are unsigned and replaceable together. Matching digests establish recorded integrity; they do not establish publisher identity, portability, installability or safety to execute. Distributing both files through the same untrusted channel does not authenticate either one.
+Bown does not sign the ZIP archive or the inventory. Anyone who replaces both files can make the digests match. A match cannot identify the publisher or show that the application is safe to run. Test installation and operation separately on each target system.
 
-Fresh local checks are recorded under [Validation records](/docs/validation).
-They do not establish native application launch or broad compatibility.
+Distribution through the same untrusted channel does not authenticate either file.
+
+See [Validation records](/docs/validation) for the results of separate packaging and launch tests. Each result applies only to the files and system in that record.

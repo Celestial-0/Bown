@@ -56,11 +56,12 @@ impl CheckedTarget {
     }
 }
 
-/// Failure to remove an operation's staging directory.
+/// Bown could not remove its staging directory.
 ///
-/// This can accompany a failed operation in [`OperationFailure`] or a successful
-/// initialization in [`crate::InitReceipt::cleanup_warning`]. A later cleanup
-/// attempt may succeed. Confirm the named directory is unused before removing it.
+/// If the operation also fails, [`OperationFailure`] contains both errors.
+/// If initialization succeeds, [`crate::InitReceipt::cleanup_warning`] contains
+/// this warning. A later cleanup attempt can succeed. Before you remove the
+/// directory, check that no operation uses it.
 #[derive(Debug)]
 pub struct CleanupFailure {
     /// Description of the cleanup step that failed.
@@ -89,7 +90,7 @@ impl std::error::Error for CleanupFailure {
     }
 }
 
-/// Both the operation and the attempt to clean up its staging directory failed.
+/// The operation failed and Bown could not remove its staging directory.
 ///
 /// Use `error.downcast_ref::<bown::OperationFailure>()` on an error from
 /// [`crate::initialize`] or [`crate::package()`] to inspect both failures.

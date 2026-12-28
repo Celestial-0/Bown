@@ -1,6 +1,6 @@
 ---
 title: bown package
-description: Prepare an unsigned ZIP and release inventory from a prebuilt app and declared runtime files.
+description: Create an unsigned ZIP archive and an inventory for a prebuilt application and its runtime files.
 ---
 
 ## Usage
@@ -9,63 +9,85 @@ description: Prepare an unsigned ZIP and release inventory from a prebuilt app a
 bown package --config <FILE> --output <DIR>
 ```
 
+Use [bown init](/docs/reference/init) to create `bown-release.toml` in the existing `project café` directory.
+Check that the configuration file specifies the prebuilt executable. List each required runtime file in the configuration file.
+Run the command from the parent directory of `project café`.
+
 ```powershell
 bown package --config "project café/bown-release.toml" --output "candidate café"
 ```
 
-Run this example from the parent of an existing `project café` directory containing `bown-release.toml`. Create the configuration with [bown init](/docs/reference/init), then declare the prebuilt executable and every required runtime file before packaging.
-
 ## Required flags
+
+Supply both flags. Neither flag has a default value. Bown has no overwrite option.
 
 ### `--config <FILE>`
 
-The existing versioned TOML configuration, relative to the process working directory or specified by an absolute path. Paths inside it resolve from that file's directory.
+Specify the path to an existing version-1 TOML configuration file.
+Use an absolute path or a path relative to the working directory.
+Bown resolves source paths from the directory that contains the configuration file.
 
 ### `--output <DIR>`
 
-A new candidate directory relative to the process working directory, or specified by an absolute path. Its parent must exist. The output cannot be inside the configuration/input directory, equal to it or contain it. Its final name follows the [Windows component rules](/docs/reference/configuration#rejected-path-forms).
+Specify a new directory for the release candidate. Use an absolute path or a path relative to the working directory.
+The parent directory must exist. The new directory name must meet the [Windows component rules](/docs/reference/configuration#rejected-path-forms).
 
-Both flags are required; neither has a default. There is no overwrite mode.
+The directory that contains the configuration file is the input directory.
+The output directory must be outside the input directory. It cannot be the input directory or contain it.
 
 ## Inputs
 
-The configuration must name a prebuilt Windows x64 PE32+ executable image and list each additional resource, DLL or notice. The main executable cannot be a DLL. Other mappings transport exact bytes, including empty files.
+The configuration file must specify a prebuilt Windows x64 PE32+ executable. The main executable cannot be a DLL.
+List each additional resource, DLL or notice in the configuration file.
+Bown copies each additional file byte for byte. It accepts empty files for these mappings.
 
-Bown does not build applications, discover or repair dependencies, infer notices, expand directories or globs, or search recursively. The [configuration reference](/docs/reference/configuration) describes fields, names and limits.
+Bown does not build the application, find or repair dependencies, or determine which notices you need.
+It does not expand directories or glob patterns. It does not search subdirectories for files to add.
+See the [configuration reference](/docs/reference/configuration) for fields, names and limits.
 
 ## Output
 
-The fresh output directory contains exactly `candidate.zip` and `inventory.json`.
-The archive contains one stored regular-file entry per declared mapping. The
-separate inventory records the archive's final size and SHA-256, plus each
-payload's path, size and SHA-256. It also records `signed: false` and the Bown
-producer version reported by `bown --version`.
+The new output directory contains only `candidate.zip` and `inventory.json`.
+The ZIP archive stores one regular file without compression for each file mapping.
+The separate inventory records the final size and SHA-256 digest of the ZIP archive.
+It also records the path, size and SHA-256 digest of each payload file.
+The inventory sets `artifact.signed` to `false`. It records the Bown version that `bown --version` shows.
 
-With the same Bown implementation and dependency lock, staging the same bytes
-at the same exact destinations produces identical ZIP bytes. To reproduce
-`inventory.json` byte for byte, select the same destination as the main
-executable and keep the application name and version, target and producer
-version unchanged. See [Deterministic output](/docs/reference/package-format#deterministic-output)
-for an example and the limits of these guarantees.
+To reproduce the ZIP archive byte for byte, use the same Bown implementation and locked dependencies.
+Map the same file contents to exactly the same destinations in the ZIP archive.
+
+To reproduce `inventory.json` byte for byte, also select the same destination for the main executable.
+Keep the application name, application version, target and Bown producer version unchanged.
+See [Deterministic output](/docs/reference/package-format#deterministic-output) for an example and the limits of these guarantees.
 
 ## Staging and finalization
 
-Bown captures declared sources into private staging beside the output. It enforces byte limits while copying, then rechecks staged sizes and digests while assembling the ZIP. It moves the complete candidate to its final path with a same-volume Windows atomic move that refuses replacement.
+Bown copies the specified source files to a private staging directory in the parent directory of the output.
+It enforces the byte limits during the copy. It checks each size and digest again as it writes the ZIP archive.
+Bown moves the complete candidate directory to its final path in one atomic operation on the same Windows volume.
+The move fails if the destination already exists.
 
-Staging can hold both payload copies and the archive. At the maximum payload size, allow roughly 8 GiB plus metadata. The 4 GiB payload limit is separate from scratch-disk usage.
+The staging directory can contain the payload copies and the ZIP archive at the same time.
+The maximum payload size is 4 GiB. At this limit, allow about 8 GiB of temporary disk space plus space for metadata.
 
 ## Exit outcomes and recovery
 
-Success returns exit 0 and prints the application identity, target, ZIP path and inventory path. Missing or invalid arguments, validation errors, write failures and finalization failures return exit 2. `--help` prints command help and exits 0.
+On success, Bown prints the application name, version, target and paths to the ZIP archive and inventory.
+It returns exit code 0. Bown returns exit code 2 for missing or invalid arguments or validation errors.
+Bown also returns exit code 2 if it cannot write or finalize the candidate.
+With `--help`, Bown prints command help and returns exit code 0.
 
-Concurrent requests cannot overwrite another successful candidate. Bown preserves original inputs and existing output, and cleans only the current operation's staging. If cleanup also fails, the diagnostic includes both causes and the temporary location that may remain.
+Bown preserves the original inputs and existing output. Concurrent commands cannot overwrite a candidate that another command creates.
+If packaging fails, Bown tries to remove only the staging directory for that operation and its contents.
+If both packaging and cleanup fail, Bown reports both causes and the path where temporary files can remain.
 
-Correct an invalid input or choose a fresh output path before retrying. Confirm that any named temporary location is unused before removing it.
+If an input is invalid, correct it before you try again. If the output path already exists, choose a new path.
+Confirm that no operation uses the staging directory before you remove it. Remove only the directory in the diagnostic.
 
-Use stable directories under your control. The [filesystem and cleanup limits](/docs/reference/safety) explain concurrent namespace changes, terminal-output failures and power-loss durability.
+Use stable directories under your control. See [filesystem and cleanup limits](/docs/reference/safety) for concurrent path changes, terminal output errors and power loss.
 
 ## Offline use and evidence
 
-After provisioning, packaging uses local file, hashing and archive operations.
-It does not publish the candidate. See [Validation records](/docs/validation)
-for fresh checks against exact Bown artifacts.
+After you install Bown and its runtime dependencies, packaging works offline.
+Bown reads files, calculates digests and writes the ZIP archive and inventory locally.
+It does not publish the candidate. See [Validation records](/docs/validation) for the check results and the exact Bown files under test.

@@ -1,24 +1,27 @@
-//! Prepare and verify unsigned release candidates on Windows x64.
+#![doc = env!("CARGO_PKG_DESCRIPTION")]
 //!
-//! Bown supports `x86_64-pc-windows-msvc`. Supply a prebuilt PE32+ executable
-//! and declare each runtime file your application needs. Bown does not build,
-//! sign, install, launch or publish the application.
+//! Use the Rust library to prepare and verify a release candidate for
+//! `x86_64-pc-windows-msvc`. Supply a prebuilt PE32+ executable. Bown does
+//! not build, sign, install, start or publish the application.
 //!
-//! 1. [`initialize`] writes a TOML configuration. Edit it to add file mappings.
-//! 2. [`package()`] creates a directory containing `candidate.zip` and a separate
-//!    release inventory, `inventory.json`.
-//! 3. [`verify()`] checks the ZIP against the supplied inventory without extraction.
+//! 1. Call [`initialize`] to create a TOML configuration file.
+//! 2. Add a file mapping for each runtime file and license notice.
+//! 3. Call [`package()`] to create `candidate.zip` and `inventory.json` in a new directory.
+//! 4. Call [`verify()`] to compare the ZIP archive with the inventory.
 //!
-//! Each operation returns a receipt or report for the caller to present. For
-//! library-only use, set `default-features = false` on the `bown` dependency
-//! to omit the `cli` feature and its argument parser.
+//! Each function returns a receipt or a report. Your code controls how to
+//! show the results. To use only the library, set `default-features = false`
+//! on the `bown` dependency. This setting excludes the `cli` feature and its
+//! argument parser.
 //!
 //! # Check an existing candidate
 //!
-//! This example reads `candidate/inventory.json` and the ZIP in the same
-//! directory without writing any files. Both files are unsigned. Anyone who
-//! replaces both can make them match. Verification cannot authenticate the
-//! publisher or tell you whether the application is safe to run.
+//! This example reads `candidate/inventory.json` and the ZIP archive in the
+//! same directory. It does not write or extract any files.
+//!
+//! Both files are unsigned. Anyone who replaces both files can make them
+//! match. Verification cannot identify the publisher or show that the
+//! application is safe to run.
 //!
 //! ```no_run
 //! use std::path::Path;
@@ -35,15 +38,18 @@
 //!
 //! # Filesystem and errors
 //!
-//! Use stable directories under your control. Bown checks paths for symlinks and
-//! Windows reparse points and denies write and delete sharing on open inputs.
-//! These checks cannot prevent concurrent changes to the directory tree.
+//! Use stable directories under your control. Bown checks paths for symbolic
+//! links and Windows reparse points. On Windows, it blocks write and delete
+//! access while it holds an input file open. These checks cannot prevent
+//! concurrent changes to the directory tree.
 //!
-//! Initialization and packaging stage their output beside its final path, then
-//! move it into place without replacing existing files or directories. Success
-//! means local completion; it does not guarantee persistence after power loss.
-//! On failure, format the returned [`anyhow::Error`] with `{error:#}` to include
-//! its causes. If removing temporary files also failed, see [`OperationFailure`].
+//! For initialization and packaging, Bown prepares the output in a staging
+//! directory next to the final path. It then moves the output to that path.
+//! It does not replace existing files or directories. A power failure can
+//! cause data loss even after the operation succeeds.
+//!
+//! To include the causes of an error, format the [`anyhow::Error`] with
+//! `{error:#}`. If cleanup also fails, see [`OperationFailure`].
 
 mod contract;
 mod init;

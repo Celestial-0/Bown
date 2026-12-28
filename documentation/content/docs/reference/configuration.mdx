@@ -1,13 +1,15 @@
 ---
 title: Release configuration
-description: Version-1 TOML fields, explicit file mappings, path rules and input limits.
+description: Fields, file mappings, path rules and input limits for a version 1 TOML configuration file.
 ---
 
 ## Configuration file
 
-Bown reads a versioned TOML file. Unknown fields and unsupported schema versions fail validation. Use [bown init](/docs/reference/init) to create a starting configuration.
+Bown reads a TOML configuration file. It rejects unknown fields and unsupported schema versions. Use [bown init](/docs/reference/init) to create the initial configuration file.
 
-The required fields are `schema_version = 1`, `target`, `application.name`, `application.version`, `executable.source` and `executable.destination`. Only `files` is optional. Every `[[files]]` element requires `source` and `destination`; there are no implicit source paths or destination defaults in a supplied configuration.
+Set `schema_version = 1`. Specify `target`, `application.name`, `application.version`, `executable.source` and `executable.destination`.
+
+Only `files` is optional. Each `[[files]]` block requires `source` and `destination`. Bown does not supply default source paths or destinations.
 
 ```toml
 schema_version = 1
@@ -36,62 +38,72 @@ destination = "LICENSE-MIT"
 
 ## Application and target
 
-`application.name` uses 1 to 64 ASCII bytes. It may contain letters, digits, spaces, `.`, `_` and `-`, and must include a letter or digit. It cannot start or end with a space.
+`application.name` must contain 1 to 64 ASCII bytes. Use only letters, digits, spaces, `.`, `_` and `-`. Include at least one letter or digit. Do not start or end the name with a space.
 
-`application.version` is a SemVer string of at most 128 bytes. It is the application's version, independent of the Bown CLI version.
+Set `application.version` to a SemVer string of 128 bytes or less. The application version is independent of the Bown CLI version.
 
-`target` must be `x86_64-pc-windows-msvc`. The executable must be a structurally bounded Windows x64 PE32+ executable image. A DLL or a target string alone does not meet that requirement.
+Set `target` to `x86_64-pc-windows-msvc`. Supply a Windows x64 PE32+ executable. Bown checks the headers and the bounds of the section table in the file. It rejects a DLL as the main executable even if the target is correct.
 
 ## File mappings
 
-`executable` declares the main executable's source and archive destination. Each `[[files]]` block declares one additional regular file. Other mappings carry exact bytes, including empty files.
+The `executable` table specifies the source of the main executable and its destination in the ZIP archive. Use one `[[files]]` block for each additional regular file. Bown copies the exact bytes of each additional file. These files can be empty.
 
-The `files` array is optional. Omitting it or using `files = []` gives a one-executable package. Add every resource, DLL and notice the application needs; Bown does not infer dependencies or licensing obligations, expand directories or globs, or discover files recursively.
+The `files` array is optional. To package only the executable, omit `files` or set `files = []`.
 
-If using `files = []`, place it at the TOML root before any table header. A `files` key inside `[application]` or `[executable]` is an unknown field and fails validation. See [Include runtime files](/docs/guides/runtime-files) for a task-oriented example.
+If you use `files = []`, put it at the TOML root before the first table header. Bown rejects `files` as an unknown field in `[application]` or `[executable]`.
 
-You can reuse one source at several distinct, noncolliding destinations. Its bytes count toward the payload limit once per destination.
+Add each resource, DLL and notice that the application requires. Bown does not infer dependencies or license obligations. It does not expand directories or glob patterns. It does not search directories recursively. For an example, see [Include runtime files](/docs/guides/runtime-files).
+
+You can map one source file to several distinct destinations that do not conflict. Bown counts the file size once per destination toward the payload limit.
 
 ## Source paths
 
-Sources resolve from the configuration directory. Each must name an explicit regular file within that directory. Use `/` separators.
+Bown resolves source paths relative to the directory that contains the configuration file. Each path must specify a regular file in that directory or one of its subdirectories. Use `/` as the path separator.
 
-- A source path may contain Unicode and spaces.
-- Its maximum length is 1,024 UTF-8 bytes.
-- Each component is limited to 180 UTF-8 bytes.
+- A source path can contain Unicode characters and spaces.
+- A source path can have up to 1,024 UTF-8 bytes.
+- Each path component can have up to 180 UTF-8 bytes.
 
-Unicode and spaces are also supported in project, working-directory, output and relocation paths.
+Bown also accepts Unicode characters and spaces in project paths, working directory paths, output paths and relocation paths.
 
 ## Archive destinations
 
-Destinations are relative to the ZIP root. They use only ASCII letters, digits, spaces, `.`, `_`, `-` and `/`.
+Specify each destination relative to the root of the ZIP archive. Use only ASCII letters, digits, spaces, `.`, `_`, `-` and `/`.
 
-- A destination is limited to 240 bytes.
-- Each component is limited to 180 bytes.
-- Case is preserved. Normalized `/` paths are sorted in ascending ASCII byte order.
+- A destination can have up to 240 bytes.
+- Each path component can have up to 180 bytes.
+- Bown preserves case. It sorts normalized paths with `/` separators in ascending ASCII byte order.
 
-Duplicate destinations fail, including ASCII case-insensitive aliases, executable/file collisions and file/directory prefix conflicts.
+Bown rejects duplicate destinations, including names that differ only in ASCII letter case. The executable and an additional file cannot have the same destination. A file path cannot also be a directory prefix of another destination.
 
 ## Rejected path forms
 
-Source and destination mapping paths cannot be empty or absolute. They cannot use a drive or UNC path or contain:
+Each source and destination path must be relative and nonempty. Do not use a drive path or a UNC path. Bown also rejects the following path forms.
 
-- `.` or `..` components, empty components or backslashes.
-- Colons/alternate streams, control characters or Windows-invalid characters.
-- Reserved Windows device names: `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM1` to `COM9` and `LPT1` to `LPT9`, plus COM/LPT aliases ending in `¹`, `²` or `³`. The check is ASCII case-insensitive. It applies to the portion before the first dot, with trailing spaces removed from that portion. This means `con.txt` and `COM1 .log` also fail.
-- Components ending with a dot or space.
+- Empty components, `.` or `..` components and backslashes.
+- Colons, alternate data streams, control characters and characters that Windows does not permit.
+- Components that end with a dot or a space.
+- Reserved Windows device names.
 
-Bown also checks symlinks and Windows reparse points. Read the [filesystem limits](/docs/reference/safety#filesystem-checks) before packaging inputs that another process might change.
+The reserved names are `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM1` to `COM9` and `LPT1` to `LPT9`. They also include COM and LPT aliases that end in `¹`, `²` or `³`.
+
+For each component, Bown checks the part before the first dot. It removes trailing spaces from that part before it compares names. The comparison ignores ASCII letter case. For example, Bown rejects `con.txt` and `COM1 .log`.
+
+Bown also checks symbolic links and Windows reparse points. If another process can change the input files, read the [filesystem limits](/docs/reference/safety#filesystem-checks) before you package them.
 
 ## Size and count limits
 
-- Configuration: 1 MiB.
-- Payload mappings: 1,024 including the executable, leaving at most 1,023 `files` elements.
-- Each file: 2 GiB (2,147,483,648 bytes).
-- Total payload: 4 GiB (4,294,967,296 bytes).
+- The configuration file can be up to 1 MiB.
+- The payload can have up to 1,024 mappings, including the executable. The `files` array can have up to 1,023 elements.
+- Each file can be up to 2 GiB (2,147,483,648 bytes).
+- The total payload can be up to 4 GiB (4,294,967,296 bytes).
 
-Bown checks metadata before staging and enforces byte limits again while copying. Repeated sources count once per mapped destination. [Archive and inventory limits](/docs/reference/package-format#read-limits) apply to the resulting candidate.
+Bown checks file metadata before it stages the files. It enforces the byte limits again as it copies the files. Bown counts each source file once per destination. The [archive and inventory limits](/docs/reference/package-format#read-limits) apply to the release candidate.
 
 ## Output location
 
-The package output argument resolves from the process working directory. It must name a new directory with an existing parent. The output cannot be inside the configuration/input directory, equal to it or contain it. Bown provides no overwrite mode. See [bown package](/docs/reference/package) for staging, disk usage and finalization behavior.
+Bown resolves the package output path relative to the working directory of the process. Specify a new directory. Its parent directory must already exist.
+
+The input directory contains the configuration file. Do not use the input directory as the output directory. Neither directory can contain the other. Bown has no overwrite mode.
+
+See [bown package](/docs/reference/package) for information about staging, disk usage and how Bown completes the package.

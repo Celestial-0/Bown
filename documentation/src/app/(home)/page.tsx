@@ -5,7 +5,7 @@ import Link from "next/link";
 import { HeroInstallStrip } from "@/components/hero-install-strip";
 import { SignalLattice } from "@/components/signal-lattice";
 import { WorkflowWorkbench } from "@/components/workflow-workbench";
-import { bownVersion } from "@/lib/shared";
+import { bownSupport, bownVersion } from "@/lib/shared";
 
 const MANUAL_SECTIONS = [
   {
@@ -16,19 +16,17 @@ const MANUAL_SECTIONS = [
   {
     href: "/docs/reference",
     title: "CLI reference",
-    description: "Commands, version-1 TOML fields, ZIP rules, and exit codes.",
+    description: "Check commands, TOML fields, ZIP rules and exit codes.",
   },
   {
     href: "/docs/project/status",
     title: "Current status",
-    description:
-      "Exact Windows x64 scope, constraints, and unimplemented areas.",
+    description: "Check the Windows x64 requirements and limits.",
   },
   {
     href: "/docs/validation",
     title: "Validation records",
-    description:
-      "Checks tied to specific Bown artifacts and host environments.",
+    description: "See which files and systems passed each test.",
   },
 ] as const;
 
@@ -42,36 +40,32 @@ export default function HomePage() {
         <div className="mx-auto grid w-[min(100%-2rem,76rem)] grid-cols-1 items-center gap-10 sm:w-[min(100%-3rem,76rem)] lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:gap-16">
           <div className="min-w-0">
             <h1
-              className="m-0 animate-settle font-mono text-[clamp(2.2rem,3.7vw,3.35rem)] font-medium leading-[1.08] tracking-[-0.045em] text-foreground motion-reduce:animate-none"
+              className="m-0 animate-settle font-mono text-[max(1.8rem,3.2vw)] font-medium leading-[1.1] tracking-[-0.045em] text-balance text-foreground lg:text-[min(2.9vw,2.4rem)] motion-reduce:animate-none"
               id="hero-heading"
             >
-              <span className="block">Tools for building</span>
-              <span className="block">
-                with{" "}
-                <span className="relative inline-flex items-baseline text-foreground after:absolute after:right-2 after:bottom-[0.04em] after:left-0 after:h-[2px] after:origin-left after:animate-underline-in after:bg-primary after:opacity-75 motion-reduce:after:animate-none">
-                  GPUI
-                  <span
-                    aria-hidden="true"
-                    className="ml-[0.12em] inline-block h-[0.8em] w-[0.14em] translate-y-[0.06em] animate-caret bg-primary motion-reduce:animate-none"
-                  />
-                </span>
+              <span className="lg:block">
+                {"Bown is a "}
+                <span className="whitespace-nowrap">command-line</span>
+              </span>
+              {" toolkit for "}
+              <span className="relative inline-block after:absolute after:inset-x-0 after:bottom-[0.04em] after:h-[2px] after:origin-left after:animate-underline-in after:bg-primary after:opacity-75 motion-reduce:after:animate-none">
+                GPUI
+              </span>{" "}
+              <span className="whitespace-nowrap">
+                developers.
+                <span
+                  aria-hidden="true"
+                  className="ml-[0.12em] inline-block h-[0.8em] w-[0.14em] translate-y-[0.06em] animate-caret bg-primary motion-reduce:animate-none"
+                />
               </span>
             </h1>
 
-            <div
-              className="mt-6 animate-settle border-l border-input pl-4.5 motion-reduce:animate-none"
+            <p
+              className="mt-6 mb-0 max-w-[48ch] animate-settle border-l border-input pl-4.5 text-base leading-relaxed text-muted-foreground text-pretty motion-reduce:animate-none"
               style={{ animationDelay: "60ms" }}
             >
-              <p className="m-0 max-w-[44ch] text-[1.0625rem] font-medium leading-normal text-foreground text-pretty">
-                A Rust developer toolkit for GPUI applications and ecosystem
-                components.
-              </p>
-              <p className="mt-2 mb-0 max-w-[48ch] text-[0.9375rem] leading-relaxed text-muted-foreground text-pretty">
-                Currently packages prebuilt Windows x64 builds into
-                deterministic unsigned ZIP archives and verifies byte
-                inventories offline.
-              </p>
-            </div>
+              {bownSupport}
+            </p>
 
             <div
               className="mt-7 flex animate-settle flex-col items-stretch gap-3 sm:flex-row sm:flex-wrap sm:items-center motion-reduce:animate-none"
@@ -149,7 +143,7 @@ export default function HomePage() {
                   Output
                 </dt>
                 <dd className="mt-1 text-[0.8rem] leading-snug text-foreground">
-                  Unsigned ZIP + JSON inventory
+                  Unsigned ZIP archive and JSON inventory
                 </dd>
               </div>
             </dl>
@@ -174,12 +168,12 @@ export default function HomePage() {
               className="m-0 max-w-[28ch] font-mono text-[clamp(1.5rem,2.5vw,2.15rem)] font-medium leading-[1.15] tracking-[-0.035em] text-balance text-foreground"
               id="workflow-heading"
             >
-              An explicit three-step local workflow.
+              Package and verify your application
             </h2>
             <p className="mt-4 mb-0 max-w-[56ch] text-base leading-relaxed text-muted-foreground text-pretty">
-              Supply an executable you already built and declare every runtime
-              file it needs. Bown writes deterministic archives and checks
-              recorded bytes offline.
+              Build your application first. List each runtime file in the
+              configuration file. Bown creates a deterministic ZIP archive and a
+              separate JSON inventory. You can check the archive offline.
             </p>
           </div>
           <WorkflowWorkbench />
@@ -196,25 +190,25 @@ export default function HomePage() {
               className="m-0 max-w-[28ch] font-mono text-[clamp(1.5rem,2.5vw,2.15rem)] font-medium leading-[1.15] tracking-[-0.035em] text-balance text-foreground"
               id="boundaries-heading"
             >
-              Integrity is not authentication.
+              What verification tells you
             </h2>
             <p className="mt-4 mb-0 max-w-[52ch] text-base leading-relaxed text-muted-foreground text-pretty">
               <code className="rounded-sm border border-border bg-background px-1.5 py-0.5 font-mono text-[0.85em] text-foreground">
                 bown verify
               </code>{" "}
-              checks that the ZIP archive matches its supplied inventory without
-              extracting or executing files. Because both files are unsigned and
-              can be replaced together, a passing check does not prove publisher
-              identity or show that the app runs.
+              checks the ZIP archive against the inventory. It does not extract
+              or run any files. Both files are unsigned. Anyone who replaces
+              both can make them match. A match cannot identify the publisher or
+              show that the application is safe to run.
             </p>
             <div className="mt-8 border-t border-border pt-6">
               <h3 className="m-0 text-base font-semibold text-foreground">
-                Future and exploratory
+                Proposed features
               </h3>
               <p className="mt-2 mb-4 max-w-[52ch] text-[0.9375rem] leading-relaxed text-muted-foreground text-pretty">
-                Other platforms, signing, installers, authenticated updates,
-                publishing, a component registry, and an agent-generated UI
-                runtime are not available in Bown {bownVersion}.
+                Bown {bownVersion} does not sign, install, update or publish
+                applications. The roadmap describes these proposals and the
+                requirements for other platforms.
               </p>
               <Link
                 className="group/link inline-flex items-center gap-1.5 text-sm font-medium text-foreground underline decoration-input underline-offset-4 transition-colors duration-120 hover:text-primary hover:decoration-primary focus-visible:rounded-xs focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-ring"

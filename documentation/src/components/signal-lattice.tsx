@@ -75,9 +75,9 @@ export function SignalLattice() {
   const playState = paused ? "paused" : "running";
 
   return (
-    <div className="relative rounded-md border border-border bg-card text-foreground shadow-xs transition-colors duration-200 ease-out hover:border-input focus-within:border-input">
+    <div className="relative rounded-md border border-transparent bg-card text-foreground shadow-xs transition-colors duration-200 ease-out">
       <Link
-        aria-label="Open the Getting Started guide. Focus the artwork to bring the sine lattice into focus."
+        aria-label="Open the Getting started guide"
         className="bown-artwork group/art block overflow-hidden rounded-[inherit] text-foreground no-underline focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-ring"
         href="/docs/guides/getting-started"
         onPointerLeave={handlePointerLeave}

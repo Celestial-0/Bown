@@ -20,7 +20,8 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-/// Release candidate created by [`package()`]. Dropping the receipt leaves both files in place.
+/// Details of the release candidate that [`package()`] created.
+/// If you drop the receipt, both files stay in place.
 #[derive(Debug)]
 pub struct PackageReceipt {
     /// Application name recorded in the inventory.
@@ -56,27 +57,35 @@ impl PreparedOutput {
 
 /// Package a prebuilt Windows x64 PE32+ executable and its declared files.
 ///
-/// Both arguments may be absolute or relative to the working directory.
-/// `config_path` names a version-1 TOML file (up to 1 MiB) like the one written
-/// by [`crate::initialize`]. Each `source` names a regular file relative to the
-/// configuration directory. Each `destination` names a path inside the ZIP.
-/// Use `/` separators and the mapping rules in [`crate::InitOptions`].
-/// Destinations must be unique ignoring ASCII case, and a file cannot also
-/// serve as a directory. Bown includes only explicitly mapped files.
+/// For each argument, use an absolute path or a path relative to the working
+/// directory. Set `config_path` to the path of a version-1 TOML configuration
+/// file, such as the file that [`crate::initialize`] creates. The maximum
+/// configuration file size is 1 MiB.
 ///
-/// `output_path` must name a new directory with an existing parent, outside
-/// the configuration directory. Bown stages copies of the inputs alongside an
-/// uncompressed ZIP, so allow space for both. It moves the completed directory
-/// into place without overwriting anything. The directory contains only
-/// `candidate.zip` and `inventory.json`, which records the size and SHA-256
-/// digest of the archive and each payload file.
+/// Each `source` names a regular file relative to the configuration directory.
+/// Each `destination` specifies a path in the ZIP archive. Use `/` separators
+/// and the mapping rules in [`crate::InitOptions`]. Bown rejects duplicate
+/// destinations even if they differ in ASCII letter case. A file path cannot
+/// also serve as a directory. Bown includes only the files you list.
+///
+/// Set `output_path` to a new directory outside the configuration directory.
+/// The parent directory must exist. Allow space for both the temporary copies
+/// of the input files and the uncompressed ZIP archive. Bown moves the complete
+/// directory to the final path without replacing existing output.
+///
+/// The new directory contains only `candidate.zip` and `inventory.json`.
+/// The inventory records the size and SHA-256 digest of the archive and each
+/// file in it.
 ///
 /// # Errors
 ///
-/// Returns an error for invalid configuration, missing or unsupported inputs,
-/// colliding destinations, overlapping input and output directories, or I/O
-/// failures. The limits are 1,024 mappings including the executable, 2 GiB per
-/// file and 4 GiB total, counting a reused source once per destination.
+/// The function returns an error for an invalid configuration, missing or
+/// unsupported inputs, or an I/O failure. It also rejects conflicting
+/// destinations and overlapping input and output directories.
+///
+/// The limit is 1,024 mappings, including the executable. Each file can be up
+/// to 2 GiB. The total payload limit is 4 GiB. Bown counts each source once
+/// per destination.
 /// If cleanup also fails, the error contains an
 /// [`OperationFailure`](crate::OperationFailure).
 pub fn package(config_path: &Path, output_path: &Path) -> anyhow::Result<PackageReceipt> {

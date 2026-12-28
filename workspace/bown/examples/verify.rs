@@ -1,5 +1,5 @@
-//! Check an existing inventory and its sibling ZIP without extracting any files.
-//! From the Cargo workspace:
+//! Check a ZIP archive against the inventory in the same directory.
+//! This example does not extract files. Run this command from the Cargo workspace.
 //! `cargo run -p bown --no-default-features --example verify -- candidate/inventory.json`
 
 use std::env;
@@ -25,7 +25,7 @@ fn main() -> io::Result<ExitCode> {
     writeln!(
         io::stdout(),
         "{} ({} bytes, {} files) matches the unsigned inventory.\n\
-         This check does not authenticate the publisher or show that the app is safe to run.",
+         A match cannot identify the publisher or show that the application is safe to run.",
         report.archive_filename,
         report.archive_size_bytes,
         report.payload_count

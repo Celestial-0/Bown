@@ -1,29 +1,29 @@
 ---
 title: Getting started
-description: Install Bown and follow the 0.0.2 workflow to prepare an unsigned Windows x64 release candidate.
+description: Prepare an unsigned Windows x64 release candidate with Bown 0.0.2.
 ---
 
 ## Before you start
 
-You need Windows x64, a prebuilt Windows x64 executable and the files it needs
-at runtime. Build your application with your usual tools before running Bown.
+Bown 0.0.2 supports Windows x64 only. Build your Windows x64 executable with
+your usual tools. Collect the files that the application needs at runtime.
 
-Installing Bown with Cargo requires Rust 1.96.0 or later and the Windows MSVC
-C++ tools. Cargo builds the CLI for your machine. Building Bown does not build
-the separately locked GPUI example. The CLI dynamically imports
-`VCRUNTIME140.dll`, so the licensed x64 Microsoft Visual C++ runtime must be
-available. See
-[Licenses and notices](/docs/reference/licenses) for dependency notice guidance.
+To install Bown with Cargo, you need Rust 1.96.0 or later and the Microsoft
+C++ build tools (MSVC) for Windows. Cargo builds the CLI for your computer.
+This build excludes the GPUI example, which has its own lockfile.
 
-This workflow creates a TOML configuration and a separate candidate directory
-containing `candidate.zip` and `inventory.json`. Bown does not sign, install or
-publish them.
+The CLI loads `VCRUNTIME140.dll` dynamically. You need a licensed copy of the
+x64 Microsoft Visual C++ runtime. See [Licenses and notices](/docs/reference/licenses)
+for information about dependency notices.
+
+Bown creates a TOML configuration file and a separate directory for the release
+candidate. This directory contains `candidate.zip` and `inventory.json`.
+Bown does not sign, install or publish the release candidate.
 
 ## 1. Install Bown
 
-This guide covers Bown 0.0.2. To install the latest version published on
-[crates.io](https://crates.io/crates/bown), run the following commands in
-PowerShell.
+To install the latest version from [crates.io](https://crates.io/crates/bown),
+run these commands in PowerShell.
 
 ```powershell
 cargo install bown --locked
@@ -31,57 +31,71 @@ bown --help
 bown --version
 ```
 
-Check the output of `bown --version`. If the published version differs and
-you need `bown 0.0.2`, build the CLI from the root of a 0.0.2 checkout of
-the [Bown repository](https://github.com/Celestial-0/Bown).
+Check the output of `bown --version`. If you need `bown 0.0.2` and Cargo
+installed a different version, use a 0.0.2 checkout of the
+[Bown repository](https://github.com/Celestial-0/Bown). Run these commands
+from the repository root to build the CLI.
 
 ```powershell
 cargo install --path workspace/bown --locked
 bown --version
 ```
 
-For an offline install from crates.io, set up the Rust and MSVC tools and cache
-the Bown crate and its locked dependencies before disconnecting. Run
-`cargo install bown --locked --offline`. Once installed, `init`, `package` and
-`verify` make no network requests.
+For an offline installation from crates.io, prepare your computer while it
+still has network access.
+
+1. Install the Rust and MSVC tools.
+2. Cache the Bown crate and its locked dependencies.
+3. When offline, run `cargo install bown --locked --offline`.
+
+After installation, `bown init`, `bown package` and `bown verify` make no
+network requests.
 
 ## 2. Create a release configuration
 
-Start with an existing `project café` directory containing a prebuilt
-`release build/Demo café.exe`. Run from its parent; the input and configuration
-parent must already exist:
+The input directory and the parent directory of the configuration file must
+already exist. This example uses `project café` for both. It must contain the
+executable `release build/Demo café.exe`.
+
+Run this command from the parent directory of `project café`.
 
 ```powershell
 bown init --config "project café/bown-release.toml" --name "Demo App" --app-version 1.2.3 --executable "release build/Demo café.exe" --destination "Demo App.exe"
 ```
 
-Init creates `bown-release.toml` and refuses an existing configuration. Edit
-that file for future changes; choose a new path to start over.
+`bown init` creates `bown-release.toml`. It refuses to overwrite an existing
+configuration file. To make changes, edit the file. To start again, choose
+a new path.
 
 ## 3. Declare runtime files
 
-Edit the generated configuration to declare every required resource, DLL and
-notice. Only mappings for files that exist should be enabled. Source paths are
-relative to the configuration directory; archive destinations use `/` and the
-supported conservative ASCII naming policy.
+In the configuration file, list each required resource, DLL and notice.
+Add a mapping only if the source file exists.
 
-Follow [Include runtime files](/docs/guides/runtime-files) for a detailed
-mapping example. The [init reference](/docs/reference/init) explains each
-flag; [Release configuration](/docs/reference/configuration) documents all
-fields and path rules.
+- Specify source paths relative to the directory that contains the configuration file.
+- Use `/` as the separator in source and destination paths.
+- Use only the permitted ASCII characters in destination paths.
 
-## 4. Package the app
+See [Include runtime files](/docs/guides/runtime-files) for a detailed mapping
+example. The [init reference](/docs/reference/init) explains each flag.
+[Release configuration](/docs/reference/configuration) describes all fields
+and path rules.
 
-Choose a new output directory outside the input directory:
+## 4. Package the application [#4-package-the-app]
+
+Choose a path outside the input directory. The output directory must not
+already exist.
 
 ```powershell
 bown package --config "project café/bown-release.toml" --output "candidate café"
 ```
 
-The new output contains `candidate.zip` and `inventory.json`. The ZIP contains
-the executable and files you declared. The inventory records paths, sizes and
-SHA-256 digests, including the final archive digest. Packaging refuses an
-existing output directory.
+`bown package` creates two files in the new output directory.
+
+- The ZIP archive `candidate.zip` contains the executable and the other files
+  you listed in the configuration file.
+- The inventory `inventory.json` records the path, size and SHA-256 digest of
+  each file. It also records the SHA-256 digest of the complete ZIP archive.
 
 ## 5. Verify the candidate
 
@@ -89,20 +103,30 @@ existing output directory.
 bown verify --inventory "candidate café/inventory.json"
 ```
 
-A successful check means the supplied archive matches the supplied inventory.
-Verification reads both without extracting or executing the application. The
-inventory is unsigned; replacing both files with another matching pair can
-still pass. Verification does not establish publisher identity or safety to
-execute. See the [verify reference](/docs/reference/verify).
+`bown verify` reads both files. It does not extract or run the application.
+If the check passes, the ZIP archive matches the supplied inventory.
 
-## 6. Test the packaged app separately
+The inventory has no signature. Someone can replace both files with another
+matching pair that passes the check. The check cannot identify the publisher
+or tell you if the application is safe to run. See the
+[verify reference](/docs/reference/verify).
 
-Extract the ZIP with a normal archive tool and launch the application outside
-its source checkout. Move the extracted directory and launch it again to check
-whether runtime files resolve after relocation. This is a separate runtime
-test; `bown verify` checks recorded bytes only.
+## 6. Test the packaged application separately [#6-test-the-packaged-app-separately]
 
-If packaging reports a missing resource, compare its mapping with the file's
-location under the configuration directory. If launch fails, check the
-application's runtime prerequisites independently of Bown's integrity result.
+`bown verify` checks the ZIP archive. It does not test the application.
+
+1. Use a standard archive tool to extract the ZIP archive outside the source checkout.
+2. Start the extracted application.
+3. Close the application.
+4. Move the extracted directory to a different location.
+5. Start the application again.
+6. Check that the application can find its runtime files in the new location.
+
+If `bown package` reports a missing resource, start in the directory that
+contains the configuration file. Compare the source path in the mapping with
+the actual path to the resource.
+
+If the application fails to start, check its runtime requirements even if
+`bown verify` passed.
+
 You can also [package the Windows GPUI fixture](/docs/guides/windows-gpui).

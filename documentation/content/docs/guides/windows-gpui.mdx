@@ -1,20 +1,26 @@
 ---
 title: Package the Windows GPUI fixture
-description: Build the independent fixture, package its explicit files and check the extracted app separately.
+description: Prepare a release candidate for the Windows GPUI fixture and test the extracted application.
 ---
 
 ## Before you start
 
-This example application lives in `examples/windows-gpui-fixture`, outside
-Bown's Cargo workspace. It has a separate lockfile and pins Rust `1.100.1` and
-registry GPUI `0.2.2`; building Bown itself does not build this application.
-You also need Windows x64, MSVC C++ tools and the Windows SDK shader/resource
-tools required by GPUI. Dependency provisioning may need network access.
+The example application in `examples/windows-gpui-fixture` has its own Cargo
+workspace and lockfile. The Bown build excludes this application.
+
+The fixture specifies exact versions. It uses Rust `1.100.1`. Cargo gets
+GPUI `0.2.2` from the registry.
+
+You need Windows x64 and the Microsoft C++ build tools (MSVC). GPUI also
+requires the shader and resource tools from the Windows SDK. You may need
+network access to get the dependencies.
 
 ## 1. Build the fixture
 
-From the repository root, use PowerShell. Set `GPUI_FXC_PATH` to the SDK's x64
-`fxc.exe` location on your machine:
+Open PowerShell in the repository root. In the example below, set
+`GPUI_FXC_PATH` to the path of the x64 shader compiler `fxc.exe` in your
+Windows SDK. The commands run Cargo from the fixture directory so that it
+uses the configuration file `.cargo/config.toml`.
 
 ```powershell
 $repository = (Get-Location).Path
@@ -26,15 +32,17 @@ if ($LASTEXITCODE -ne 0) { throw 'Fixture build failed.' }
 Set-Location $repository
 ```
 
-Run Cargo from the fixture directory so its `.cargo/config.toml` applies. The
-executable is `target/x86_64-pc-windows-msvc/release/bown-gpui-fixture.exe`.
-It reads `resources/runtime-marker.svg` beside the executable before opening a
-window; there is no checkout, working-directory or embedded-resource fallback.
+Cargo creates `target/x86_64-pc-windows-msvc/release/bown-gpui-fixture.exe`.
+Before it opens a window, the application reads `resources/runtime-marker.svg`
+relative to the directory that contains the executable. If the file is missing,
+the application does not search the checkout or the working directory. It has
+no embedded copy.
 
 ## 2. Prepare explicit release inputs
 
-Keep the fixture's full notice bundle with the executable. Create a new local
-run directory and copy the files:
+Keep all four notice files with the executable. The commands below create a
+new local directory for this run. They copy the executable, the SVG file and
+the notices into `Input`. Then `bown init` creates the configuration file.
 
 ```powershell
 $run = Join-Path $env:LOCALAPPDATA ('Temp/Bown GPUI ' + [Guid]::NewGuid().ToString('N'))
@@ -50,7 +58,7 @@ bown init --config $config --name 'Bown GPUI fixture' --app-version 0.1.0 --exec
 if ($LASTEXITCODE -ne 0) { throw 'Initialization failed.' }
 ```
 
-Append these mappings to the generated TOML:
+Append these mappings to the TOML configuration file at `$config`.
 
 ```toml
 [[files]]
@@ -74,9 +82,9 @@ source = "RUST-THIRD-PARTY.html"
 destination = "RUST-THIRD-PARTY.html"
 ```
 
-The fixture's full notices are necessary inputs when redistributing it. See
-[Licenses and notices](/docs/reference/licenses); Bown does not generate or
-review an application's notice bundle for you.
+If you redistribute the fixture, include all four notice files. Bown does not
+generate or review the notices for your application. See
+[Licenses and notices](/docs/reference/licenses).
 
 ## 3. Package and verify
 
@@ -87,18 +95,24 @@ bown verify --inventory "$candidate/inventory.json"
 if ($LASTEXITCODE -ne 0) { throw 'Verification failed.' }
 ```
 
-The candidate contains an unsigned ZIP and inventory. Verification checks the
-recorded bytes and does not run the fixture.
+The release candidate contains an unsigned ZIP archive and an unsigned
+inventory. `bown verify` checks the bytes in the ZIP archive against the
+inventory. It does not run the fixture.
 
-## 4. Test the extracted app separately
+## 4. Test the extracted application separately [#4-test-the-extracted-app-separately]
 
-Extract the ZIP to a fresh directory outside the checkout and launch the
-executable from an unrelated working directory. Confirm it can read the
-external SVG; then move the extracted directory and repeat. This tests the
-application's runtime behavior separately from Bown's inventory check.
+1. Extract the ZIP archive into a new directory outside the checkout.
+2. Start the extracted application from an unrelated working directory.
+3. Check that the application displays the external SVG file.
+4. Close the application.
+5. Move the extracted directory to a different location.
+6. Repeat steps 2 to 4.
 
-On a Windows desktop with PowerShell 7, maintainers can run
-`just native-launch EXE WORKING_DIR NEW_EVIDENCE_DIR` from the repository root.
-This launches the executable. Use a trusted fixture, an existing unrelated
-working directory and a fresh evidence path. Review the captured window and
-launch record before drawing conclusions about rendering.
+Maintainers can also run a desktop check on Windows with PowerShell 7.
+The command **starts the application**. Use only a fixture that you trust.
+
+1. Replace `EXE` with the path of the extracted executable.
+2. Replace `WORKING_DIR` with an existing, unrelated directory.
+3. Replace `NEW_EVIDENCE_DIR` with a new path in an existing directory.
+4. From the repository root, run `just native-launch EXE WORKING_DIR NEW_EVIDENCE_DIR`.
+5. Review the captured window and the launch record to check how the application displayed the SVG file.

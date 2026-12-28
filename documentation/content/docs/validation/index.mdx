@@ -12,7 +12,7 @@ original directory and a new location.
 
 ### CLI and Rust library
 
-The test used Rust 1.100.1, the MSVC target and the checked-in lockfiles.
+The test used Rust 1.100.1, the MSVC target and the lockfiles in the repository.
 Cargo recorded local revision `84485d8426a78a6428fda9ed4a67d6c7559283d1`
 in the test crate. The package check confirmed all 25 files, including the
 [Rust verification example](/docs/reference/verify#rust-example). The Cargo
@@ -37,8 +37,8 @@ The fixture used GPUI 0.2.2 and the Windows SDK 10.0.26100.0 shader compiler.
 
 ### SHA-256 digests
 
-These digests identify the local files used in this run. Cargo includes the
-Git revision in the crate, so another build of the same version can have a
+These digests identify the local files in this test. Cargo includes the Git
+revision in the crate. A different build of the same version can have a
 different digest.
 
 ```text
@@ -52,19 +52,26 @@ d0fdf2c6c6e54bd64ded67f60fdf35f271bc79e91a226d61504ea34aa4743f89  bown-release.t
 
 ### Repeat the fixture checks
 
-From the repository root, set `$cli` and `$fixture` to the paths of the Bown
-CLI and the trusted fixture executable. Choose new paths for `$run` and
-`$evidence`. Set `$working` to an existing, unrelated directory. The second
-command launches the extracted application on your desktop.
+1. Open PowerShell in the repository root.
+2. Set `$cli` to the path of the Bown executable.
+3. Set `$fixture` to the path of the fixture executable.
+4. Choose new paths for `$run` and `$evidence`.
+5. Set `$working` to an existing directory outside the fixture.
+6. Prepare and check the release candidate.
 
-```powershell
-just candidate $cli $fixture $run
-just native-launch "$run/Extracted/bown-gpui-fixture.exe" $working $evidence
-```
+   ```powershell
+   just candidate $cli $fixture $run
+   ```
+
+7. If the checks pass and you trust the executable, start the extracted application on your desktop.
+
+   ```powershell
+   just native-launch "$run/Extracted/bown-gpui-fixture.exe" $working $evidence
+   ```
 
 ## What a result establishes
 
-The desktop observations apply to the fixture and environment above. An
-archive check alone cannot establish native launch, broad compatibility,
-publisher authentication or safety to execute. See [Current status](/docs/project/status)
-for supported scope.
+These results apply only to the fixture and system in this record.
+An archive check cannot tell you who published the application or if it is
+safe to run. Test the application on each target system separately.
+See [Current status](/docs/project/status) for the supported target.

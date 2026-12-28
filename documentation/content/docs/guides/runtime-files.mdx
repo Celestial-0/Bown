@@ -1,20 +1,19 @@
 ---
 title: Include runtime files
-description: Declare resources, DLLs and notices and check their paths in an extracted candidate.
+description: Specify where the application can find resources, DLLs and notices after extraction.
 ---
 
 ## Before you start
 
-Follow [Getting started](/docs/guides/getting-started) through initialization.
-You need the prebuilt executable, its runtime files and a generated
-`bown-release.toml`. Identify the paths the app expects after extraction.
-Bown does not discover dependencies or licensing obligations.
+Install Bown as shown in step 1 of [Getting started](/docs/guides/getting-started).
+Identify the paths that the application expects after extraction.
+Bown does not identify dependencies or license requirements.
 
-This example uses an existing `project` directory:
+This example uses a separate input directory named `project`.
+Start with these files.
 
 ```text
 project/
-  bown-release.toml
   release build/
     Demo.exe
     helper.dll
@@ -23,12 +22,19 @@ project/
   LICENSE-MIT
 ```
 
-Use only mappings for files your app actually has. A commented example in the
-generated configuration does not add a file to the candidate.
+If `project/bown-release.toml` already maps this executable, skip this command.
+Otherwise, create the configuration file from the parent directory of `project`.
+
+```powershell
+bown init --config project/bown-release.toml --name "Demo App" --app-version 1.2.3 --executable "release build/Demo.exe"
+```
+
+`bown init` does not overwrite an existing file.
 
 ## 1. Map each file
 
-Append the following to `bown-release.toml`, after the executable section:
+Add these mappings after the `[executable]` section in `project/bown-release.toml`.
+Bown ignores the examples that appear as comments in the configuration file.
 
 ```toml
 [[files]]
@@ -44,53 +50,82 @@ source = "LICENSE-MIT"
 destination = "LICENSE-MIT"
 ```
 
-`source` resolves from the configuration directory. `destination` is relative
-to the ZIP root. Here the app must look for `resources/marker.svg` relative to
-its extracted executable. Bown copies declared bytes; it does not rewrite the
-app's resource lookup or DLL search behavior.
+Each mapping specifies one regular file. Bown does not expand directories or
+glob patterns.
 
-Every mapping names one regular file. Directories and globs are not expanded.
-Keep sources within the configuration directory, use `/` separators and use
-the conservative ASCII policy for archive destinations. See
-[Release configuration](/docs/reference/configuration#file-mappings) for exact
-path, collision and size rules.
+- Set `source` to a path relative to the directory that contains the configuration file.
+- Keep each source file in that directory or one of its subdirectories.
+- Set `destination` to a path relative to the root of the ZIP archive.
+- Use `/` as the path separator in both fields.
+- Use only the permitted ASCII characters in destination paths.
+
+In this example, the application must find `resources/marker.svg` relative to
+the directory that contains the extracted executable. Bown copies each file
+without changing its bytes. It does not change how the application finds
+resources or DLLs.
+
+See [Release configuration](/docs/reference/configuration#file-mappings) for
+the path rules, collision checks and size limits.
 
 ## 2. Prepare a new candidate
 
-From the parent of `project`, choose an unused sibling output path:
+Run the commands from the parent directory of `project`.
+The output directory `candidate-with-files` must not already exist.
+
+Create the release candidate.
 
 ```powershell
 bown package --config project/bown-release.toml --output candidate-with-files
+```
+
+Check the ZIP archive against the inventory.
+
+```powershell
 bown verify --inventory candidate-with-files/inventory.json
 ```
 
-The output contains `candidate.zip` and `inventory.json`. With an executable
-destination of `Demo.exe`, the ZIP root contains that executable, `helper.dll`,
-`LICENSE-MIT` and `resources/marker.svg`. The
-[archive and inventory reference](/docs/reference/package-format) defines their
-ordering, metadata and integrity records.
+The output directory contains `candidate.zip` and `inventory.json`. If the
+executable destination is `Demo.exe`, the ZIP archive contains these paths.
+
+- `Demo.exe`
+- `helper.dll`
+- `LICENSE-MIT`
+- `resources/marker.svg`
+
+The [archive and inventory reference](/docs/reference/package-format) describes
+the file order, metadata and integrity records.
 
 ## 3. Check the extracted paths
 
-Extract the archive into a fresh directory outside the checkout. Confirm every
-file is present at its declared destination. Launch the app from an unrelated
-working directory, then move the extracted tree and launch again.
+`bown verify` checks the recorded bytes. Test the application separately to
+check its file paths and other runtime requirements.
 
-A passing `bown verify` checks recorded bytes. This separate launch check tests
-whether the app can find them and whether its other runtime prerequisites are met.
+1. Extract the ZIP archive into a new directory outside the checkout.
+2. Check that each file is at the destination you specified.
+3. Start the application from an unrelated working directory.
+4. Close the application.
+5. Move the extracted directory to a different location.
+6. Start the application again from the unrelated working directory.
+7. Check that the application can find its runtime files.
 
 ## Resolve a missing file
 
-If packaging rejects a source, resolve its path from the TOML file's parent and
-check that it exists as a regular file. A shell's current directory does not change
-that base. For a collision or rejected destination, change the configuration;
-see [rejected path forms](/docs/reference/configuration#rejected-path-forms).
+If `bown package` rejects a source path, start at the directory that contains
+the configuration file. Check that the path leads to an existing regular file.
+The working directory of your shell has no effect on source paths.
 
-If verification passes but the app reports a missing resource or DLL, compare
-the extracted path with the app's expected path. Add any omitted file explicitly,
-respect its distribution terms and package into a new candidate directory.
-Bown refuses an existing output. For leftover staging directories or warnings,
-use [Filesystem and failure handling](/docs/reference/safety#failure-handling).
+If two paths conflict or Bown rejects a destination, correct the mapping in
+the configuration file. See [rejected path forms](/docs/reference/configuration#rejected-path-forms).
 
-Next, [package the Windows GPUI fixture](/docs/guides/windows-gpui) to work through
-a real executable, external SVG and four notice files.
+The application can report a missing resource or DLL even if `bown verify` passes.
+
+1. Compare the extracted path with the path that the application expects.
+2. If you omitted a file, add its mapping to the configuration file.
+3. Follow the distribution terms for each file.
+4. Run `bown package` with a new output directory. Bown rejects an existing directory.
+
+If a staging directory remains or Bown reports a warning, see
+[Filesystem and failure handling](/docs/reference/safety#failure-handling).
+
+Next, [package the Windows GPUI fixture](/docs/guides/windows-gpui). This
+example uses an executable, an external SVG file and four notice files.

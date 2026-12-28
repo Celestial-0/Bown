@@ -241,55 +241,83 @@ fn init_rejects_missing_file_and_reparse_configuration_parents() {
 }
 
 #[test]
-fn init_handles_unwritable_staging_and_publication_without_leaving_config_or_owned_material() {
+fn init_leaves_no_config_or_owned_material_when_staging_is_denied() {
+    assert_init_denied(
+        "(AD)",
+        "cannot create private configuration staging directory beside output",
+        |project| {
+            // Adding a file still works. Only adding a subdirectory must fail.
+            let file = project.join("control.txt");
+            fs::write(&file, b"control").unwrap();
+            fs::remove_file(file).unwrap();
+            fs::create_dir(project.join("control"))
+        },
+    );
+}
+
+#[test]
+fn init_leaves_no_config_or_owned_material_when_publication_is_denied() {
+    assert_init_denied("(WD)", "cannot publish configuration file", |project| {
+        // The staging directory and its contents must still be writable.
+        let stage = tempfile::tempdir_in(project).unwrap();
+        let file = stage.path().join("control.txt");
+        fs::write(&file, b"control").unwrap();
+        fs::rename(file, project.join("control.toml"))
+    });
+}
+
+fn assert_init_denied(
+    rights: &str,
+    expected: &str,
+    probe: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
+) {
     let fixture = fixture();
     fs::remove_file(&fixture.config).unwrap();
     let other_stage = fixture.project.join(".bown-stage-another-owner");
     fs::create_dir(&other_stage).unwrap();
     fs::write(other_stage.join("keep"), b"other owner's file").unwrap();
-    for rights in ["(AD)", "(WD)"] {
-        // This directory only, no inheritance: AD denies staging-directory creation;
-        // WD permits staging but denies publishing the final configuration file.
-        let deny = Command::new("icacls.exe")
-            .arg(&fixture.project)
-            .args(["/deny", &format!("*S-1-1-0:{rights}"), "/Q"])
-            .output()
-            .unwrap();
-        assert!(
-            deny.status.success(),
-            "{}",
-            String::from_utf8_lossy(&deny.stdout)
-        );
-        let result = run_init(&fixture, &[]);
-        let restore = Command::new("icacls.exe")
-            .arg(&fixture.project)
-            .args(["/remove:d", "*S-1-1-0", "/Q"])
-            .output()
-            .unwrap();
-        assert!(
-            restore.status.success(),
-            "{}",
-            String::from_utf8_lossy(&restore.stdout)
-        );
-        assert!(!result.status.success(), "accepted denied parent {rights}");
-        let expected = if rights == "(AD)" {
-            "cannot create private configuration staging"
-        } else {
-            "cannot publish configuration file"
-        };
-        assert!(
-            String::from_utf8_lossy(&result.stderr).contains(expected),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        assert!(!fixture.config.exists());
-        assert_eq!(fs::read(&fixture.source).unwrap(), fixture.executable);
-        assert_eq!(
-            fs::read(other_stage.join("keep")).unwrap(),
-            b"other owner's file"
-        );
-        assert_eq!(fs::read_dir(&fixture.project).unwrap().count(), 2);
-    }
+
+    // Give the test and CLI user a known set of rights on this disposable project.
+    // Only the parent gets the denial. Staging must be able to write its files.
+    let user = Command::new("whoami.exe")
+        .args(["/user", "/fo", "csv", "/nh"])
+        .output()
+        .unwrap();
+    assert!(user.status.success(), "{user:?}");
+    let row = String::from_utf8_lossy(&user.stdout);
+    let (_, sid) = row.trim().rsplit_once(',').expect("whoami user and SID");
+    let sid = sid.trim_matches('"');
+    assert!(sid.starts_with("S-1-"), "expected a Windows user SID");
+    let deny = Command::new("icacls.exe")
+        .arg(&fixture.project)
+        .args(["/inheritance:r", "/grant:r", &format!("*{sid}:(OI)(CI)(F)")])
+        .args(["/deny", &format!("*{sid}:{rights}")])
+        .output()
+        .unwrap();
+    assert!(deny.status.success(), "{deny:?}");
+    let Err(denial) = probe(&fixture.project) else {
+        panic!("fixture still permits the operation denied by {rights}: {deny:?}");
+    };
+    assert_eq!(denial.raw_os_error(), Some(5), "{rights}: {denial}");
+
+    let result = run_init(&fixture, &[]);
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    assert!(result.stdout.is_empty(), "{result:?}");
+    let message = String::from_utf8_lossy(&result.stderr);
+    assert!(message.contains(expected), "{message}");
+    assert!(message.contains("(os error 5)"), "{message}");
+    assert!(
+        !message.contains("temporary material may remain"),
+        "{message}"
+    );
+    assert!(!fixture.config.try_exists().unwrap());
+    assert_eq!(fs::read(&fixture.source).unwrap(), fixture.executable);
+    assert_eq!(
+        fs::read(other_stage.join("keep")).unwrap(),
+        b"other owner's file"
+    );
+    assert_eq!(fs::read_dir(&fixture.project).unwrap().count(), 2);
+    fixture.area.close().unwrap();
 }
 
 #[test]

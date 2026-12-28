@@ -1,10 +1,14 @@
 # Bown documentation
 
-The Bown 0.0.2 manual uses Next.js and Fumadocs. It covers packaging and
-verification for prebuilt Windows x64 applications. The site displays the
-version in `package.json`. The tests compare it with the Rust workspace
-version in `../workspace/Cargo.toml`. The latest version on crates.io can
-differ from the version in this checkout.
+Bown is a command-line toolkit for GPUI developers.
+
+Bown 0.0.2 supports Windows x64 only. It packages prebuilt applications into
+unsigned ZIP archives and verifies their contents offline.
+
+The manual uses Next.js and Fumadocs. The site shows the version in
+`package.json`. The tests compare it with the Rust workspace version in
+`../workspace/Cargo.toml`. The latest version on crates.io can differ from
+the version in this checkout.
 
 ## Run locally
 
@@ -15,9 +19,11 @@ bun install
 bun run dev
 ```
 
-Open <http://localhost:3000>. Documentation lives under `content/docs/` as
-Fumadocs MDX. Keep product context in the manual, and tie validation records to
-the exact artifacts and environments actually tested.
+Open <http://localhost:3000>. Edit the MDX files in `content/docs/` to update
+the manual. Keep the product description and roadmap in the manual. Use
+ASD-STE100 Simplified Technical English. Give one instruction per step.
+Use the same term for each item. In each validation record, identify the
+exact files and system that you tested.
 
 ## Verify changes
 
@@ -41,13 +47,13 @@ In a second terminal, run the tests from this directory.
 bun run test
 ```
 
-Set `BOWN_DOCS_BASE_URL` to test a different origin. Set
-`NEXT_PUBLIC_SITE_URL` before building to use a site origin for canonical
-metadata. The local default is `http://localhost:3000`.
+Set `BOWN_DOCS_BASE_URL` to test a different server. To change the origin of
+canonical URLs, set `NEXT_PUBLIC_SITE_URL` before you build the site.
+The default is `http://localhost:3000`.
 
-Use a fresh production build for final acceptance. The suite checks canonical
-routes, navigation, links and fragments, Markdown representations, images and
-search. Test keyboard and mobile interactions in the browser as well.
+Use a new production build for the final tests. The tests check canonical
+URLs, navigation, links, heading IDs, Markdown exports, images and search.
+In a browser, test the site with a keyboard and on a small screen.
 
 ## Framework references
 

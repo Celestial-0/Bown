@@ -1,33 +1,40 @@
 ---
 title: Roadmap
-description: Possible work beyond Bown's current local Windows x64 workflow.
+description: Proposed features for GPUI developers and the requirements for each proposal.
 ---
 
-This page describes areas that may be explored beyond the
-[available workflow](/docs/project/status). There are no promised dates or
-release numbers. Every item needs a user-need check, a design, and separate
-acceptance criteria before implementation.
+Bown is a command-line toolkit for GPUI developers.
+
+Bown 0.0.2 supports Windows x64 only. It packages prebuilt applications into
+unsigned ZIP archives and verifies their contents offline.
+
+See [Current status](/docs/project/status) for the available commands.
+The proposals below have no release dates or version numbers. Each proposal
+needs a specific user task, a design and acceptance criteria.
 
 ## Broader GPUI tooling
 
-Learn which application and ecosystem tasks GPUI developers need help with
-before adding capabilities. Any new platform or artifact format needs explicit
-prerequisites and native acceptance evidence; Windows archive results do not
-establish support elsewhere.
+Support for other platforms is a goal. Each new platform or archive format
+needs documented requirements and tests on the target system.
+The [Windows validation results](/docs/validation)
+apply only to the files and system in the test record.
 
 ## Signing and distribution
 
-Signing, installers and publishing would each need a defined trust boundary,
-credential model, failure behavior and platform-specific evidence. None is
-available in the current CLI.
+The current CLI does not sign applications, create installers or publish
+releases. Each proposal must specify who can perform the operation and how
+to protect the credentials. It must also explain how to handle errors.
+Each platform needs separate test results.
 
 ## Updates and hosted workflows
 
-Authenticated updates need a separate trust design, including recovery and safe
-replacement behavior. A hosted signing or update service would require a
-justified user need and a documented credential and operational model.
+An update system must check who authorized the update. Its design must
+specify how to replace files safely and recover from a failed update.
+A hosted service for signing or updates needs a clear use case. Its design
+must describe how to operate the service and protect credentials.
 
 ## Ecosystem directions
 
-A backend-aware GPUI component registry and a signed runtime for agent-generated
-UI are exploratory ideas. There is no implementation or launch commitment.
+Two other ideas are a GPUI component registry and a signed runtime for user
+interfaces that agents generate. The registry could list compatible backends.
+Neither feature is available.

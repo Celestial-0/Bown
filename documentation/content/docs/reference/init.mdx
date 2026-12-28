@@ -1,6 +1,6 @@
 ---
 title: bown init
-description: Create release configuration from explicit application details and a prebuilt executable.
+description: Create a configuration file for a prebuilt application.
 ---
 
 ## Usage
@@ -9,7 +9,9 @@ description: Create release configuration from explicit application details and 
 bown init --config <FILE> --name <NAME> --app-version <VERSION> --executable <SOURCE> [--destination <PATH>] [--target <TARGET>]
 ```
 
-For an existing input directory `project café` containing the prebuilt `release build/Demo café.exe`, run this from its parent. Both the input directory and the configuration's parent must already exist:
+The input directory and the parent directory of the configuration file must already exist.
+In this example, `project café` contains the prebuilt executable `release build/Demo café.exe`.
+Run the command from the parent directory of `project café`.
 
 ```powershell
 bown init --config "project café/bown-release.toml" --name "Demo App" --app-version 1.2.3 --executable "release build/Demo café.exe" --destination "Demo App.exe"
@@ -19,35 +21,45 @@ bown init --config "project café/bown-release.toml" --name "Demo App" --app-ver
 
 ### `--config <FILE>`
 
-The new output TOML file. Resolve this argument from the process working directory, or use an absolute path. Its parent must exist. The path must end in an explicit filename without a trailing separator, `.` or `..`; the final filename follows the [Windows component rules](/docs/reference/configuration#rejected-path-forms).
+Specify the path to the new TOML configuration file. Use an absolute path or a path relative to the working directory.
+The parent directory must exist. The path must end with a filename that meets the [Windows component rules](/docs/reference/configuration#rejected-path-forms).
+Do not end the path with a separator, `.` or `..`.
 
 ### `--name <NAME>`
 
-The application name. It must contain a letter or digit and use 1 to 64 ASCII bytes from letters, digits, spaces, `.`, `_` or `-`. It cannot start or end with a space.
+Specify an application name of 1 to 64 ASCII bytes. Use only letters, digits, spaces, `.`, `_` and `-`.
+The name must contain at least one letter or digit. It cannot start or end with a space.
 
 ### `--app-version <VERSION>`
 
-The application's SemVer version, limited to 128 bytes. It is independent of the Bown CLI version shown by `bown --version`.
+Specify the application version in SemVer format. The limit is 128 bytes.
+The application version is independent of the CLI version. The `bown --version` command shows the CLI version.
 
 ### `--executable <SOURCE>`
 
-The prebuilt executable source, relative to the configuration directory even when init runs elsewhere. Use `/` separators. Absolute paths, backslashes and any `.` or `..` component fail validation. The [configuration reference](/docs/reference/configuration#source-paths) defines the remaining source-path rules.
+Specify the path to the prebuilt executable relative to the directory that contains the configuration file.
+This rule applies even if you run `bown init` from another directory. Use `/` as the separator.
+Bown rejects absolute paths, backslashes and `.` or `..` components.
+See the [configuration reference](/docs/reference/configuration#source-paths) for the other source path rules.
 
 ## Optional flags
 
 ### `--target <TARGET>`
 
-Defaults to `x86_64-pc-windows-msvc`, the only supported target.
+The default is `x86_64-pc-windows-msvc`. Bown supports only this target.
 
 ### `--destination <PATH>`
 
-The executable's archive path. It defaults to the source filename. Set it explicitly when that filename contains Unicode or other characters outside the [ASCII archive policy](/docs/reference/configuration#archive-destinations). Bown rejects unsupported names without transliterating them.
+This flag sets the path to the executable in the ZIP archive. By default, Bown uses the source filename.
+Specify `--destination` if the filename contains non-ASCII characters or violates other rules in the [ASCII archive policy](/docs/reference/configuration#archive-destinations).
+Bown rejects unsupported names. It does not convert them to ASCII.
 
-`--output` belongs to [bown package](/docs/reference/package) and names its new candidate directory. Init has no interactive prompts or overwrite option.
+Only [bown package](/docs/reference/package) accepts `--output` to specify the new candidate directory.
+`bown init` does not prompt for input or offer an overwrite option.
 
 ## Generated configuration
 
-The PowerShell example emits the following version-1 configuration, including commented examples:
+The PowerShell command creates this version-1 configuration file. The comments show examples of additional file mappings.
 
 ```toml
 schema_version = 1
@@ -76,22 +88,39 @@ destination = "Demo App.exe"
 # destination = "LICENSE-MIT"
 ```
 
-Commented mappings do not require placeholder files. Add one `[[files]]` block for each resource, DLL or notice the app needs. The minimal configuration can package its supplied executable, but Bown does not infer dependencies or license obligations. Follow [Include runtime files](/docs/guides/runtime-files) before preparing a candidate for launch testing.
+The example mappings in the comments do not require placeholder files.
+With this configuration file, Bown packages only the executable. Bown does not determine dependencies or license requirements.
+Add one `[[files]]` block for each resource, DLL or notice the application needs.
+Follow [Include runtime files](/docs/guides/runtime-files) before you prepare a candidate for launch tests.
 
 ## Validation and existing files
 
-Init validates application identity, version, target, paths, regular-file/reparse policy, executable size and Windows x64 PE structure before writing the final configuration. It refuses an existing destination, including malformed or empty files, directories and reparse points. Concurrent initializations cannot overwrite the winner.
+Before it writes the configuration file, Bown checks the application name, version, target and paths.
+The executable must be a regular file of at most 2 GiB. Bown checks its Windows x64 PE32+ structure.
+Bown rejects symbolic links and Windows reparse points in the paths.
 
-Init does not move source files, discover a Cargo project, run builds or execute the application. It performs local validation and configuration writing without fetching dependencies, contacting a service or collecting credentials.
+Bown rejects an existing configuration file path. This includes empty or malformed files, directories and reparse points.
+Concurrent commands cannot overwrite a configuration file that another command creates.
+
+`bown init` checks the inputs and writes the configuration file locally.
+It does not move source files, search for a Cargo project, build the application or run it.
+It does not download dependencies, contact a service or collect credentials.
 
 ## Exit outcomes
 
-Successful creation returns exit 0 and prints the application identity and final configuration path. Missing or invalid arguments, validation errors and filesystem failures return exit 2 with a diagnostic. `--help` prints command help and exits 0.
+On success, Bown prints the application name, version and final configuration file path. It returns exit code 0.
+For missing or invalid arguments, validation errors or filesystem failures, Bown prints a diagnostic and returns exit code 2.
+With `--help`, Bown prints command help and returns exit code 0.
 
 ## Cleanup warnings
 
-After creating the final configuration, Bown removes its temporary wrapper. If that removal fails, init still exits 0 and prints a warning to stderr with the final configuration, temporary location and operating-system problem. The configuration is usable, so do not retry initialization. Remove only the named temporary location after confirming no operation uses it.
+After Bown creates the configuration file, it removes the empty staging directory.
+If removal fails, Bown writes a warning to stderr.
+The warning gives the configuration file path, the staging directory path and the operating system error.
+Bown returns exit code 0 if it writes both the success message and the warning.
 
-For failures before creation, terminal-output failures and durability limits,
-see [failure handling](/docs/reference/safety#failure-handling). Fresh local
-check results are recorded under [Validation records](/docs/validation).
+You can use the configuration file. Do not run `bown init` again for this warning.
+Confirm that no operation uses the staging directory before you remove it. Remove only the directory in the warning.
+
+See [failure handling](/docs/reference/safety#failure-handling) for errors before creation, terminal output errors and the limits of protection against power loss.
+See [Validation records](/docs/validation) for local check results.

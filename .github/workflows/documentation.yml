@@ -1,0 +1,95 @@
+name: Documentation
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+    inputs:
+      ref:
+        description: Release commit to check. Defaults to the triggering revision.
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  documentation:
+    name: Production documentation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: documentation
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.15.1'
+          package-manager-cache: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.5.0'
+
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
+      - run: bun run types:check
+      - run: bun run build
+
+      - name: Test the production site
+        id: http
+        run: |
+          host=127.0.0.1
+          port=3472
+          export BOWN_DOCS_BASE_URL="http://$host:$port"
+
+          # Start Next directly so the cleanup trap owns the server process.
+          node node_modules/next/dist/bin/next start --hostname "$host" --port "$port" \
+            > "$RUNNER_TEMP/documentation-server.log" 2>&1 &
+          server_pid=$!
+          cleanup() {
+            if kill "$server_pid" 2>/dev/null && ! timeout 3s tail --pid="$server_pid" -f /dev/null; then
+              kill -KILL "$server_pid" 2>/dev/null || true
+            fi
+            wait "$server_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          listening() {
+            ss -H -lntp "src $host:$port" | grep -F "pid=$server_pid," > /dev/null
+          }
+
+          while (( SECONDS < 60 )) && kill -0 "$server_pid" 2>/dev/null; do
+            if listening && curl --silent --fail --max-time 2 --output /dev/null "$BOWN_DOCS_BASE_URL/"; then
+              break
+            fi
+            sleep 1
+          done
+          if (( SECONDS >= 60 )) || ! listening; then
+            echo "Documentation server did not become ready at $BOWN_DOCS_BASE_URL" >&2
+            exit 1
+          fi
+
+          bun run test
+          if ! listening; then
+            echo "Documentation server stopped listening at $BOWN_DOCS_BASE_URL" >&2
+            exit 1
+          fi
+
+      - name: Save the server log on failure
+        if: failure() && steps.http.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: documentation-server
+          path: ${{ runner.temp }}/documentation-server.log

@@ -32,7 +32,7 @@ const STEPS: readonly WorkflowStep[] = [
     id: "init",
     indexLabel: "01 / 03",
     command: "bown init",
-    summary: "Write a strict version-1 release config from explicit inputs.",
+    summary: "Create a TOML configuration file for your executable.",
     invocation:
       'bown init --config project/bown-release.toml --name "Demo App" --app-version 1.2.3 --executable "release build/Demo.exe"',
     outputLabel: "project/bown-release.toml",
@@ -55,8 +55,7 @@ const STEPS: readonly WorkflowStep[] = [
     id: "package",
     indexLabel: "02 / 03",
     command: "bown package",
-    summary:
-      "Stage declared files into a deterministic ZIP and JSON inventory.",
+    summary: "Create a ZIP archive and a separate JSON inventory.",
     invocation:
       "bown package --config project/bown-release.toml --output candidate",
     outputLabel: "candidate/",
@@ -64,7 +63,7 @@ const STEPS: readonly WorkflowStep[] = [
       {
         id: "p1",
         text: "candidate.zip   ",
-        comment: "# stored entries, sorted ASCII paths, DOS 1980-01-01",
+        comment: "# no compression, sorted ASCII paths, DOS date 1980-01-01",
       },
       {
         id: "p2",
@@ -76,7 +75,8 @@ const STEPS: readonly WorkflowStep[] = [
       {
         id: "p5",
         text: "",
-        comment: "# refuses existing output directory; zero implicit discovery",
+        comment:
+          "# Use a new directory. Bown includes only the files you list.",
       },
     ],
     docHref: "/docs/reference/package",
@@ -86,30 +86,32 @@ const STEPS: readonly WorkflowStep[] = [
     id: "verify",
     indexLabel: "03 / 03",
     command: "bown verify",
-    summary: "Stream and check archive bytes read-only without extraction.",
+    summary:
+      "Check the archive against the inventory without extracting files.",
     invocation: "bown verify --inventory candidate/inventory.json",
     outputLabel: "read-only checks",
     outputLines: [
       {
         id: "v1",
         text: "archive    ",
-        comment: "SHA-256 and byte length match inventory.json",
+        comment: "The SHA-256 digest and size match inventory.json.",
       },
       {
         id: "v2",
         text: "structure  ",
-        comment: "local/central ZIP headers, stored mode, no extra bytes",
+        comment: "ZIP headers agree. No compression or extra bytes.",
       },
       {
         id: "v3",
         text: "payload    ",
-        comment: "exact path set, executable entry, CRC-32 + SHA-256",
+        comment: "Paths, executable, CRC-32 and SHA-256 values match.",
       },
       { id: "v4", text: "" },
       {
         id: "v5",
         text: "",
-        comment: "# exit 0 on match, exit 2 on mismatch or invalid input",
+        comment:
+          "# Exit code 0 indicates success. Exit code 2 indicates an error.",
       },
     ],
     docHref: "/docs/reference/verify",
