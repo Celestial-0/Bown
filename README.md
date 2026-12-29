@@ -1,4 +1,10 @@
-![Bown](documentation/public/bown-logo.svg)
+<p align="center">
+  <a href="https://bown.vercel.app/media/bown-launch-x.mp4"><img src="https://bown.vercel.app/media/bown-launch-x.webp" alt="A paper swallow carries a GPUI app’s SVG as Bown packages six files into an unsigned ZIP and checks it against the inventory. Open this silent loop to watch the full film with sound." width="100%"></a>
+</p>
+
+<p align="center">
+  <a href="https://bown.vercel.app/media/bown-launch-x.mp4"><strong>Watch the 40-second launch film with sound</strong></a>
+</p>
 
 # Bown is a command-line toolkit for GPUI developers.
 
