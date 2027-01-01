@@ -1,0 +1,114 @@
+name: Unix
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to test, defaulting to the event commit
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bown-unix-${{ github.workflow }}-${{ !inputs.ref && github.event.pull_request.number || github.run_id }}-${{ inputs.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !inputs.ref }}
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
+        with:
+          just-version: '1.59.0'
+
+      - name: Prepare a physical temporary directory and stable Rust
+        run: |
+          # macOS can spell a temporary path through a /var or /tmp symlink.
+          physical=$(cd "$RUNNER_TEMP" && pwd -P)
+          echo "TMPDIR=$physical" >> "$GITHUB_ENV"
+          just --version
+          ssh -V
+          command -v ssh-keygen
+          rustup toolchain install stable --profile minimal --component rustfmt --no-self-update
+
+      - name: Record the macOS host and check the test volume
+        if: runner.os == 'macOS'
+        run: |
+          git rev-parse HEAD 'HEAD^{tree}'
+          sw_vers
+          uname -m
+          device=$(df -P "$TMPDIR" | awk 'NR == 2 {print $1}')
+          filesystem=$(diskutil info -plist "$device" | plutil -extract FilesystemType raw -o - -)
+          echo "Test volume: $device ($filesystem)"
+          [[ "$filesystem" == apfs ]]
+
+      - name: Check the workspace on stable Rust
+        run: |
+          rustc -Vv
+          cargo --version
+          just fmt
+          just check
+          just test
+          cargo check --manifest-path workspace/Cargo.toml --locked -p bown --no-default-features --lib --example verify
+          cargo test --manifest-path workspace/Cargo.toml --locked -p bown --no-default-features
+
+      - name: Test the isolated CLI and library on the workspace minimum Rust version
+        run: |
+          manifest=workspace/Cargo.toml
+          msrv=$(cargo metadata --manifest-path "$manifest" --locked --no-deps --format-version 1 |
+            jq -er '.packages[] | select(.name == "bown") | .rust_version')
+          [[ $msrv =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+          if [[ $msrv =~ ^[0-9]+\.[0-9]+$ ]]; then msrv+=.0; fi
+          rustup toolchain install "$msrv" --profile minimal --no-self-update
+          export RUSTUP_TOOLCHAIN="$msrv"
+          rustc -Vv
+          cargo --version
+
+          # Isolate the minimum Rust build from stable artifacts.
+          area=$(mktemp -d "$TMPDIR/bown.XXXXXXXX")
+          trap 'rm -rf -- "$area"' EXIT
+          export CARGO_TARGET_DIR="$area/isolated"
+          just build
+          cli="$CARGO_TARGET_DIR/debug/bown"
+          "$cli" --version
+          cargo test --manifest-path "$manifest" --locked -p bown
+          cargo test --manifest-path "$manifest" --locked -p bown --no-default-features
+          BOWN_EXE="$cli" just test-cli
+
+          # A PE32+ header exercises Windows packaging on both Unix hosts.
+          mkdir "$area/input"
+          python3 - "$area/input/App.exe" <<'PY'
+          import struct, sys
+          from pathlib import Path
+          pe = bytearray(512)
+          pe[:2] = b'MZ'
+          struct.pack_into('<I', pe, 60, 128)
+          struct.pack_into('<4sHH12xHHH', pe, 128, b'PE\0\0', 0x8664, 1, 240, 2, 0x20b)
+          Path(sys.argv[1]).write_bytes(pe)
+          PY
+          "$cli" init --config "$area/input/app.toml" --name Example --app-version 1.0.0 --executable App.exe
+          "$cli" package --config "$area/input/app.toml" --output "$area/candidate"
+          "$cli" verify --inventory "$area/candidate/inventory.json"
+          cargo run --manifest-path "$manifest" --locked -p bown --no-default-features --example verify -- "$area/candidate/inventory.json"

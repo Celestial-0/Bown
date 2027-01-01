@@ -1,13 +1,18 @@
 ---
 title: bown verify
-description: Check a ZIP archive against its inventory without extracting or running any files.
+description: Check the archive, require a publisher signature or runtime files, and inspect static Windows imports offline.
 ---
 
 ## Usage
 
 ```text
 bown verify --inventory <FILE>
+  [--signature <FILE> --allowed-signers <FILE> --principal <NAME> [--revoked-keys <FILE>]]
+  [--expect <FILE>] [--imports]
 ```
+
+With `--inventory` alone, Bown checks integrity. Anyone who replaces the archive
+and inventory can make them match. This check alone cannot identify the publisher.
 
 This example uses the `candidate café` directory that [bown package](/docs/reference/package) created.
 Run the command from the parent directory of `candidate café`.
@@ -22,19 +27,144 @@ See the [getting-started guide](/docs/guides/getting-started) for the full proce
 
 ### `--inventory <FILE>`
 
-Specify the path to an existing version-1 JSON inventory. Use an absolute path or a path relative to the working directory.
+Specify the path to a JSON inventory for Windows (schema 1) or Linux (schema 2).
 This flag has no default value.
+
+For all file arguments, use absolute paths or paths relative to the working directory.
+Use regular files. Bown checks each [path component](/docs/reference/safety#filesystem-checks), including the parent directories.
 
 The `artifact.filename` field in the inventory must name the ZIP archive.
 The ZIP archive must be a separate regular file in the same directory as the inventory.
-Bown rejects symbolic links and Windows reparse points in either path.
 
 The ZIP archive filename must meet the [archive naming rules](/docs/reference/configuration#archive-destinations). It cannot contain `/`.
 It must differ from both `inventory.json` and the actual inventory filename. Bown ignores ASCII case for these comparisons.
 Bown can read either file after a rename if `artifact.filename` still identifies the separate ZIP archive in that directory.
 
-Bown opens both files for reading only. It does not create application files, extract entries or run the application.
+Bown opens its inputs for reading only. It makes no network requests.
+It does not extract files, load DLLs or start the application.
 It never uses paths inside the ZIP archive to access files on disk.
+
+## Publisher signature
+
+Get the expected principal and publisher policy from a trusted source independent of the candidate.
+Get the detached signature for this inventory. Keep the inventory bytes unchanged, including whitespace and line endings.
+
+```sh
+bown verify --inventory candidate/inventory.json --signature inventory.json.sig --allowed-signers policy/allowed_signers --principal release@example.org --revoked-keys policy/revoked_keys
+```
+
+Supply `--signature`, `--allowed-signers` and `--principal` together.
+You can add `--revoked-keys` to this group. If you omit it, Bown has no list of revoked keys.
+Bown checks the signature before it parses the JSON or uses the archive filename.
+
+### Signature file
+
+Use one armored OpenSSH SSHSIG version 1 signature of at most 64 KiB (65,536 bytes).
+It must use a raw Ed25519 key, SHA-256 or SHA-512, and the namespace `bown-inventory`.
+The reserved field must be empty. Do not add a preamble or trailing data.
+A Git signature uses a different namespace. Bown verifies the signature in the
+CLI or library. The reviewer does not need `ssh-keygen` or a private key.
+Bown does not sign files.
+
+### Allowed signers
+
+Use one grant per line. In this example, replace `BASE64_KEY` with the encoded part of the trusted OpenSSH public key.
+
+```text
+release@example.org namespaces="bown-inventory",valid-after="20260101000000Z",valid-before="20271231235959Z" ssh-ed25519 BASE64_KEY
+```
+
+Separate the following fields with spaces or tabs. Do not put spaces inside a list.
+
+1. One or more literal principals, separated by commas. Each name must contain 1 to 255 ASCII letters, digits or characters from `._@+-`. Bown compares `--principal` with these names exactly, including case.
+2. Optional restrictions, separated by commas. Use each option at most once. Enclose each value in double quotes.
+3. The key type `ssh-ed25519` and its Base64 public key. You can add a comment after the key.
+
+The `namespaces` option accepts a comma-separated list of names with the same syntax as principals.
+If you specify it, the list must include `bown-inventory` for this grant to apply.
+
+Use `valid-after` for the first valid second and `valid-before` for the last valid second.
+Use UTC in `YYYYMMDDHHMMSSZ` format. Both endpoints count. The end cannot precede the start.
+Bown reads the local clock once, to whole seconds. Make sure that you trust this clock.
+
+### Revoked keys
+
+List one `ssh-ed25519 BASE64_KEY` public key per line, with an optional comment.
+Omit principals and options. A revoked key cannot authorize an inventory, even if a current grant permits it.
+
+Each policy file must use UTF-8 and contain at most 1 MiB (1,048,576 bytes).
+Both files permit blank lines and full-line comments that start with `#` after optional spaces or tabs.
+Bown checks the entire policy. One current grant for the key, principal and namespace suffices unless the key is revoked.
+A missing or invalid policy file fails the check, including a revocation file that you specify.
+Bown rejects patterns, wildcards, certificates, binary key revocation lists (KRLs) and unsupported options.
+
+A valid signature authenticates the inventory under your policy at verification time.
+It gives no trusted signing date. It cannot show that this release is current or authorize an update.
+
+## Layout assertions
+
+Use `--expect` to check runtime requirements independently of the release configuration.
+Write the rules from the application's requirements. A missing mapping can leave the same file out of both the archive and inventory.
+
+For example, suppose the main executable is `bin/App.exe`. Save these rules as `policy/rules.toml`.
+
+```toml
+schema_version = 1
+
+[[files]]
+path = "resources/marker.dat"
+min_size_bytes = 1
+
+[[files]]
+path = "empty.dat"
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+```
+
+```sh
+bown verify --inventory candidate/inventory.json --expect policy/rules.toml
+```
+
+Bown looks for `bin/resources/marker.dat` with at least one byte and `bin/empty.dat` with the SHA-256 digest of an empty file.
+A marker at the archive root or on your computer cannot satisfy the first rule.
+
+- Use UTF-8 TOML of at most 1 MiB. Use rules schema 1 for both targets. Include 1 to 1,024 `[[files]]` blocks. Bown rejects duplicate and unknown fields.
+- Give each block a `path` relative to the executable's directory in the archive. Use `/` and match case exactly. Both the given and resolved paths must meet the [archive destination rules](/docs/reference/configuration#archive-destinations). Bown rejects aliases, collisions and file paths that are also directory prefixes.
+- A path alone requires the file to exist. The optional `min_size_bytes` is an integer from 0 to 2,147,483,648 (2 GiB). The default is 0.
+- The optional `sha256` must contain exactly 64 lowercase hexadecimal digits. If you give both a minimum size and a digest, both must match.
+
+Bown applies the rules after it verifies the archive contents. See [Include runtime files](/docs/guides/runtime-files#check-runtime-requirements) for a packaging example.
+
+## Static Windows imports
+
+Use `--imports` to inspect the static import directory of the main Windows executable.
+Bown reads only that executable's stored bytes for the scan. It compares DLL names with the verified archive paths.
+
+The CLI writes the report to stderr. It compares DLL names and archive directories without regard to ASCII case.
+It sorts the names and keeps the first spelling of each name.
+It lists up to 16 names and gives the number it omits. If an omitted DLL is
+missing or in another directory, a warning gives the count for each location.
+For each name, it reports a file beside the executable, a file elsewhere in the archive, a missing file or a Windows API set contract.
+Names that start with `api-ms-` or `ext-ms-` identify API set contracts for this report.
+Windows can supply system DLLs. A missing or misplaced DLL causes a warning. Use `--expect` to require a specific file.
+
+An absent import directory and an incomplete scan have separate messages.
+Malformed or unsupported PE data can prevent a complete scan.
+The limits are 96 sections, 4,096 descriptors including the terminator, and 256 bytes per name including the final NUL.
+For a Linux candidate, Bown reports that the scan is unavailable, regardless of the host.
+
+Bown does not follow imports in other DLLs, inspect delay imports, track `LoadLibrary` calls or simulate the Windows loader.
+This advice cannot predict which DLLs Windows will load.
+
+## Combine checks
+
+For a signed inventory and the layout above, you can request all checks in one command.
+
+```sh
+bown verify --inventory candidate/inventory.json --signature inventory.json.sig --allowed-signers policy/allowed_signers --principal release@example.org --revoked-keys policy/revoked_keys --expect policy/rules.toml --imports
+```
+
+Integrity, the requested publisher check and all layout assertions must pass.
+Import warnings alone do not cause failure. A read error still causes failure.
 
 ## Checks
 
@@ -44,10 +174,13 @@ Bown checks the size, SHA-256 digest and CRC-32 value of each payload file.
 
 Bown reads the data in fixed-size blocks. It enforces the limits as it reads.
 Before it reports success, Bown checks the size and SHA-256 digest of the entire ZIP archive again.
+It uses the same open archive for both checks and entry inspection.
+Integrity verification does not repeat the PE or ELF input check.
 
 Each of these conditions causes verification to fail.
 
-- Unknown inventory fields or unsupported schema versions.
+- Unknown inventory fields or an unsupported schema and target combination.
+- Incorrect [Linux creator or file modes](/docs/reference/package-format#zip-entries).
 - Unsafe or conflicting paths or duplicate entries.
 - Missing or extra payload files.
 - A malformed or encrypted ZIP archive.
@@ -56,7 +189,7 @@ Each of these conditions causes verification to fail.
 - Local and central ZIP headers that disagree on paths, flags, compression methods, CRC-32 values or sizes.
 - Malformed or conflicting Unicode Path names or extra fields outside the
   [supported filename/metadata contract](/docs/reference/package-format#filename-representations-and-extra-fields).
-- Any compression method other than the version-1 stored method (no compression).
+- Compressed entries. Bown accepts only the stored method.
 - Overlapping payloads, bytes before or after the ZIP archive, gaps or unreferenced local records.
 - Central directory sizes, offsets or counts that do not match the physical records.
 - A malformed sequence of end records or conflicting classic ZIP and ZIP64 values.
@@ -75,31 +208,86 @@ Bown checks both the recorded sizes and the number of bytes it reads.
 
 ## Success and failure
 
-On success, Bown reports that the ZIP archive matches the supplied inventory. It returns exit code 0.
-Bown returns exit code 2 for missing or invalid arguments, malformed input, read errors or mismatches.
+On success, Bown reports the match on stdout and returns exit code 0.
+When requested, the report includes the authenticated principal and the number of layout assertions.
+Bown returns exit code 2 for invalid arguments, missing files, read errors or a failed required check.
+It writes the diagnostic to stderr. It gives no success report and does not retry with fewer checks.
 With `--help`, Bown prints command help and returns exit code 0.
+
+- For a malformed signature or policy, check the file format and limits. For a wrong key, principal or namespace, check the independent policy. Check the clock and validity window for a future or expired grant. Do not use a revoked key.
+- A signature mismatch cannot tell you whether the signature or the inventory changed.
+- An archive size or SHA-256 mismatch is separate from a failure in a payload file. For a layout failure, check the reported archive path. The message distinguishes a missing file, a file that is too short and a digest mismatch.
 
 If verification fails, investigate the cause. You can also obtain the expected candidate again.
 Do not change the inventory to match an unexpected ZIP archive. This change cannot establish trust.
 
-The inventory is unsigned. Anyone who replaces both files can make them match.
-To check the identity of the publisher, use a record from an independent, trusted source.
 Verification does not show that you can install the application, run it in another environment or run it safely.
-
-After you install the CLI and its runtime dependencies, verification makes no network requests.
 See [Validation records](/docs/validation) for the check results.
 
 ## Rust example
 
-Bown 0.0.2 includes `workspace/bown/examples/verify.rs`.
-The example calls `bown::verify` with the inventory path as its only argument.
-Keep the ZIP archive in the same directory as the inventory.
-Run the example from the repository root with the path to your inventory.
+Run `workspace/bown/examples/verify.rs` from the repository root without the default CLI feature.
+The first command calls `bown::verify` for the getting-started candidate.
+The second calls `bown::verify_with_options` for the [layout example](#layout-assertions).
+Use the paths to your own inventory and rules file. Keep the archive beside the inventory.
 
 ```powershell
 cargo run --manifest-path workspace/Cargo.toml --locked -p bown --no-default-features --example verify -- "candidate café/inventory.json"
+cargo run --manifest-path workspace/Cargo.toml --locked -p bown --no-default-features --example verify -- candidate/inventory.json policy/rules.toml
 ```
 
 On success, the example prints the ZIP archive name, byte count and file count.
+It does not request publisher verification or import advice.
 The example returns exit code 1 if verification fails. It returns exit code 2 if you supply the wrong number of arguments.
 See [Success and failure](#success-and-failure) for the CLI exit codes.
+
+## Rust verification options
+
+Use `bown::verify` for integrity alone. Its `IntegrityReport` contains
+`archive_filename`, `archive_size_bytes` and `payload_count`.
+
+To request additional checks, pass `VerificationOptions` to
+`bown::verify_with_options`. This example uses the files from
+[Combine checks](#combine-checks). You can disable the default `cli` feature
+on the `bown` dependency.
+
+```rust
+use bown::{PublisherPolicy, VerificationOptions, verify_with_options};
+use std::path::Path;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let options = VerificationOptions::default()
+        .with_publisher(PublisherPolicy {
+            signature: Path::new("inventory.json.sig"),
+            allowed_signers: Path::new("policy/allowed_signers"),
+            principal: "release@example.org",
+            revoked_keys: Some(Path::new("policy/revoked_keys")),
+        })
+        .with_expected_layout(Path::new("policy/rules.toml"))
+        .with_imports();
+
+    let report = verify_with_options(Path::new("candidate/inventory.json"), options)?;
+    println!("Verified {} files", report.integrity.payload_count);
+    if let Some(publisher) = report.publisher {
+        println!("Publisher: {}", publisher.principal);
+    }
+    if let Some(layout) = report.layout {
+        println!("Checked {} paths", layout.files_checked);
+    }
+    if let Some(imports) = report.imports {
+        eprintln!("{imports:?}");
+    }
+    Ok(())
+}
+```
+
+On success, `VerificationReport` contains the integrity result. The
+`publisher`, `layout` and `imports` fields are `None` for checks you omit.
+If a required check fails, the function returns an error without a partial report.
+
+When you call `with_imports()`, the `imports` field contains an `ImportReport`.
+`Complete` includes every unique name and its `ImportLocation`, even if the
+CLI would omit some names. `Absent` means the executable has no static import
+directory. `Incomplete` means Bown could not finish the scan. `Unavailable`
+means the target has no scan. Include a wildcard arm when you match this
+non-exhaustive enum.

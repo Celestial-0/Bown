@@ -1,6 +1,6 @@
 use super::fixtures::{
-    VerificationFixture, assert_verify_failure, read_u16, refresh_archive_record, run_verify,
-    verification_fixture, verification_snapshot, write_u32, zip_layout,
+    VerificationFixture, assert_verify_failure, assert_verify_success, read_u16,
+    refresh_archive_record, verification_fixture, write_u32, zip_layout,
 };
 use std::fs;
 
@@ -74,14 +74,10 @@ fn rejects_unsupported_unicode_path_versions_in_either_header() {
     for version in [0, 2, 255] {
         let mut extra = unicode_path(b"Demo.exe");
         extra[4] = version;
-        for (local, central) in [
-            (extra.as_slice(), b"".as_slice()),
-            (b"".as_slice(), extra.as_slice()),
-        ] {
-            let fixture = verification_fixture(&[("Demo.exe", b"independent payload")]);
-            replace_extra_fields(&fixture, local, central);
-            assert_verify_failure(&fixture, "unsupported ZIP Unicode Path extra field version");
-        }
+        assert_rejected_in_either_header(
+            &extra,
+            "unsupported ZIP Unicode Path extra field version",
+        );
     }
 }
 
@@ -89,42 +85,21 @@ fn rejects_unsupported_unicode_path_versions_in_either_header() {
 fn rejects_unicode_path_checksums_not_bound_to_the_raw_filename() {
     let mut extra = unicode_path(b"Demo.exe");
     extra[5] ^= 1;
-    for (local, central) in [
-        (extra.as_slice(), b"".as_slice()),
-        (b"".as_slice(), extra.as_slice()),
-    ] {
-        let fixture = verification_fixture(&[("Demo.exe", b"independent payload")]);
-        replace_extra_fields(&fixture, local, central);
-        assert_verify_failure(&fixture, "ZIP Unicode Path filename CRC32 does not match");
-    }
+    assert_rejected_in_either_header(&extra, "ZIP Unicode Path filename CRC32 does not match");
 }
 
 #[test]
 fn rejects_short_unicode_path_prefixes_in_either_header() {
     for length in 0..5 {
         let extra = extra_field(0x7075, &b"\x01\xcb\x3b\xbc\x6a"[..length]);
-        for (local, central) in [
-            (extra.as_slice(), b"".as_slice()),
-            (b"".as_slice(), extra.as_slice()),
-        ] {
-            let fixture = verification_fixture(&[("Demo.exe", b"independent payload")]);
-            replace_extra_fields(&fixture, local, central);
-            assert_verify_failure(&fixture, "malformed ZIP Unicode Path extra field");
-        }
+        assert_rejected_in_either_header(&extra, "malformed ZIP Unicode Path extra field");
     }
 }
 
 #[test]
 fn rejects_unicode_path_names_that_are_not_utf8_in_either_header() {
     let extra = unicode_path(b"Demo\xff.exe");
-    for (local, central) in [
-        (extra.as_slice(), b"".as_slice()),
-        (b"".as_slice(), extra.as_slice()),
-    ] {
-        let fixture = verification_fixture(&[("Demo.exe", b"independent payload")]);
-        replace_extra_fields(&fixture, local, central);
-        assert_verify_failure(&fixture, "ZIP Unicode Path filename is not valid UTF-8");
-    }
+    assert_rejected_in_either_header(&extra, "ZIP Unicode Path filename is not valid UTF-8");
 }
 
 #[test]
@@ -145,14 +120,7 @@ fn rejects_duplicate_unicode_paths_without_a_first_or_last_field_preference() {
         (&conflicting, &matching, "unsafe or conflicting filename"),
     ] {
         let extra = [first.as_slice(), second.as_slice()].concat();
-        for (local, central) in [
-            (extra.as_slice(), b"".as_slice()),
-            (b"".as_slice(), extra.as_slice()),
-        ] {
-            let fixture = verification_fixture(&[("Demo.exe", b"independent payload")]);
-            replace_extra_fields(&fixture, local, central);
-            assert_verify_failure(&fixture, diagnostic);
-        }
+        assert_rejected_in_either_header(&extra, diagnostic);
     }
 }
 
@@ -172,14 +140,7 @@ fn rejects_incomplete_extra_field_framing_before_and_after_unicode_paths() {
             [matching.as_slice(), malformed.as_slice()].concat(),
             [malformed.as_slice(), matching.as_slice()].concat(),
         ] {
-            for (local, central) in [
-                (extra.as_slice(), b"".as_slice()),
-                (b"".as_slice(), extra.as_slice()),
-            ] {
-                let fixture = verification_fixture(&[("Demo.exe", b"independent payload")]);
-                replace_extra_fields(&fixture, local, central);
-                assert_verify_failure(&fixture, "malformed ZIP extra-field framing");
-            }
+            assert_rejected_in_either_header(&extra, "malformed ZIP extra-field framing");
         }
     }
 }
@@ -188,14 +149,10 @@ fn rejects_incomplete_extra_field_framing_before_and_after_unicode_paths() {
 fn rejects_extra_field_semantics_outside_the_supported_filename_contract() {
     for id in [0x0008, 0x554e, 0x4f4c, 0x07c8, 0x756e, 0xffff] {
         let extra = extra_field(id, b"Demo.exe");
-        for (local, central) in [
-            (extra.as_slice(), b"".as_slice()),
-            (b"".as_slice(), extra.as_slice()),
-        ] {
-            let fixture = verification_fixture(&[("Demo.exe", b"independent payload")]);
-            replace_extra_fields(&fixture, local, central);
-            assert_verify_failure(&fixture, &format!("unsupported ZIP extra field 0x{id:04x}"));
-        }
+        assert_rejected_in_either_header(
+            &extra,
+            &format!("unsupported ZIP extra field 0x{id:04x}"),
+        );
     }
 }
 
@@ -270,8 +227,6 @@ fn accepts_matching_unicode_paths_with_zip64_sizes_offsets_and_end_records() {
                 write_u32(&mut bytes, layout.directory + offset, u32::MAX);
             }
             let mut end_record = bytes.split_off(layout.end);
-            // A complete, small ZIP64 archive authored from the format, not the
-            // production parser; every classic field has its ZIP64 sentinel.
             bytes.extend_from_slice(b"PK\x06\x06");
             bytes.extend_from_slice(&44_u64.to_le_bytes());
             bytes.extend_from_slice(&45_u16.to_le_bytes());
@@ -296,17 +251,15 @@ fn accepts_matching_unicode_paths_with_zip64_sizes_offsets_and_end_records() {
     }
 }
 
-fn assert_verify_success(fixture: &VerificationFixture) {
-    let before = verification_snapshot(fixture);
-    let result = run_verify(fixture);
-    assert_eq!(result.status.code(), Some(0), "{result:?}");
-    assert!(result.stderr.is_empty(), "{result:?}");
-    assert!(String::from_utf8_lossy(&result.stdout).contains("recorded integrity matches"));
-    assert_eq!(verification_snapshot(fixture), before);
+fn assert_rejected_in_either_header(extra: &[u8], diagnostic: &str) {
+    for (local, central) in [(extra, &[][..]), (&[][..], extra)] {
+        let fixture = verification_fixture(&[("Demo.exe", b"independent payload")]);
+        replace_extra_fields(&fixture, local, central);
+        assert_verify_failure(&fixture, diagnostic);
+    }
 }
 
-// The raw-name CRC32 is an independent zlib result for the literal Demo.exe.
-// It deliberately is not calculated with the production parser's CRC helper.
+// The CRC32 of the raw name Demo.exe was computed independently with zlib.
 fn unicode_path(name: &[u8]) -> Vec<u8> {
     let mut body = vec![1, 0xcb, 0x3b, 0xbc, 0x6a];
     body.extend_from_slice(name);
@@ -320,9 +273,6 @@ fn extra_field(id: u16, body: &[u8]) -> Vec<u8> {
     bytes
 }
 
-// Keep the independently written payload and headers, replacing only the two
-// extra-field areas and updating physical lengths/offsets. No signature search
-// or production parser participates in fixture construction.
 fn replace_extra_fields(fixture: &VerificationFixture, local: &[u8], central: &[u8]) {
     let original = fs::read(&fixture.archive).unwrap();
     let layout = zip_layout(&original);

@@ -1,0 +1,85 @@
+---
+title: Changes in 0.0.3
+description: Upgrade from Bown 0.0.2, package a Linux x64 executable and choose which offline checks to require.
+---
+
+Bown 0.0.3 adds Linux x64 release candidates. For either target, you can
+require a publisher signature and check the archive against your own list
+of runtime files. For Windows, you can also inspect static DLL imports.
+
+## Upgrade from 0.0.2
+
+Run `bown --version` on each computer that prepares or checks a candidate.
+If you need the version in this checkout, follow the
+[installation instructions](/docs/guides/getting-started#1-install-bown).
+
+Keep your Windows configuration, ZIP archive and inventory. Windows x64
+remains the default target and uses schema 1. You can check an existing
+candidate without packaging it again.
+
+```sh
+bown verify --inventory candidate/inventory.json
+```
+
+This command still checks integrity only. Bown does not look for a signature
+or a rules file automatically. When you package the application again, the
+new inventory records `producer.version` as `"0.0.3"`. A signature for the
+previous inventory cannot authenticate the new bytes.
+
+## Prepare a Linux candidate
+
+Use `bown init --target x86_64-unknown-linux-gnu` with a prebuilt x86-64
+ELF64 executable. Use a separate configuration file for each target.
+The [getting-started guide](/docs/guides/getting-started#2-create-a-release-configuration)
+shows both commands. `bown package` reads the target from the configuration.
+
+Linux uses schema 2 in the configuration and inventory. Bown 0.0.2 rejects
+this schema. Update the verifier before you send it a Linux candidate.
+Only the main executable has execute permissions in the ZIP archive. Check
+the [file modes](/docs/reference/package-format#zip-entries) after extraction.
+
+## Choose the verification checks
+
+You can [combine the checks](/docs/reference/verify#combine-checks) in one
+`bown verify` command. Bown does not extract files or start the application.
+
+- **Who signed the inventory?** Supply `--signature`, `--allowed-signers`
+  and `--principal` together. Use `--revoked-keys` if you maintain a list of
+  revoked keys. The [publisher check](/docs/reference/verify#publisher-signature)
+  uses a detached OpenSSH Ed25519 signature and your independent policy.
+  The ZIP archive remains unsigned.
+- **Did the package omit a required file?** Use `--expect` with independent
+  [layout rules](/docs/reference/verify#layout-assertions). A rule can require
+  a path, a minimum size and a SHA-256 digest. Paths start at the directory
+  of the main executable in the archive. The rules use schema 1 for both targets.
+- **Where are the DLLs?** Use `--imports` for a
+  [static import report](/docs/reference/verify#static-windows-imports) on
+  stderr. A missing DLL produces advice. To require it beside the executable,
+  add a layout rule. For Linux, the report says the scan is unavailable.
+
+In a script, check the exit code. Import warnings can accompany exit code 0.
+A failed publisher check or layout assertion gives exit code 2. Do not retry
+without a required check.
+
+## Use the Rust library
+
+Existing calls to `bown::verify` still return the same three fields in
+`IntegrityReport`. Use [`bown::verify_with_options`](/docs/reference/verify#rust-verification-options)
+for the new checks. Both functions work with `default-features = false`.
+
+## Run checks from a checkout
+
+The repository now has test workflows for Windows, Linux and macOS and a
+separate production build test for the manual. The host that runs Bown can
+differ from the release target. See the [local test results](/docs/validation#bown-0-0-3)
+for the systems and files tested.
+
+On Linux and macOS, use physical paths to regular files. Bown rejects a
+symbolic link even in a parent directory. Keep the input files stable during
+each command. See [Filesystem and failure handling](/docs/reference/safety)
+for how Bown prevents replacement of existing output.
+
+If your scripts build the [Windows GPUI fixture](/docs/guides/windows-gpui),
+change its path to `fixtures/windows-gpui-fixture`. It has its own Cargo
+workspace. The [Rust verification example](/docs/reference/verify#rust-example)
+remains at `workspace/bown/examples/verify.rs`.

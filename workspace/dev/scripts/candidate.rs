@@ -2,7 +2,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
-use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf, absolute};
 use std::process::Command;
 use zip::ZipArchive;
@@ -123,7 +123,7 @@ fn check_rejections(
     let legacy = copy_candidate(run, "Rejected legacy inventory")?;
     let archive = legacy.join("candidate.zip");
     checks.verify("verify-legacy-control", &legacy, None)?;
-    // Preserve every other inventory byte so only the legacy field can cause rejection.
+    // Isolate the legacy field by preserving every other byte.
     ensure!(original.starts_with('{'), "Expected a JSON object");
     original.insert_str(1, "\n  \"hull_version\": \"0.0.2\",");
     fs::write(legacy.join("inventory.json"), original)?;
@@ -144,22 +144,45 @@ fn check_rejections(
 }
 
 fn timestamp_utc() -> String {
-    let mut t = windows_sys::Win32::Foundation::SYSTEMTIME::default();
-    // SAFETY: GetSystemTime writes a single SYSTEMTIME to the provided pointer.
-    unsafe { windows_sys::Win32::System::SystemInformation::GetSystemTime(&mut t) };
+    let t = time::OffsetDateTime::now_utc();
     format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
-        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds
+        t.year(),
+        t.month() as u8,
+        t.day(),
+        t.hour(),
+        t.minute(),
+        t.second(),
+        t.millisecond()
     )
+}
+
+fn reader(path: &Path) -> Result<BufReader<File>> {
+    File::open(path)
+        .map(BufReader::new)
+        .with_context(|| format!("Reading {}", path.display()))
 }
 
 fn digest(path: &Path) -> Result<String> {
     let mut hash = Sha256::new();
-    io::copy(
-        &mut File::open(path).with_context(|| format!("Reading {}", path.display()))?,
-        &mut hash,
-    )?;
+    io::copy(&mut reader(path)?, &mut hash)?;
     Ok(format!("{:x}", hash.finalize()))
+}
+
+fn identical(mut first: impl BufRead, mut repeat: impl BufRead) -> io::Result<bool> {
+    loop {
+        let a = first.fill_buf()?;
+        let b = repeat.fill_buf()?;
+        let count = a.len().min(b.len());
+        if count == 0 {
+            return Ok(a.len() == b.len());
+        }
+        if a[..count] != b[..count] {
+            return Ok(false);
+        }
+        first.consume(count);
+        repeat.consume(count);
+    }
 }
 
 fn check_payloads(
@@ -186,7 +209,7 @@ fn check_payloads(
     }
     let extracted = run.join("Extracted");
     fs::create_dir_all(extracted.join("resources"))?;
-    // Only write known fixture paths, never names supplied by the archive.
+    // Archive entry names are untrusted.
     for (name, source) in sources {
         let record = payload
             .iter()
@@ -244,7 +267,7 @@ fn main() -> Result<()> {
     fs::create_dir(&checks.evidence)?;
     let input = run.join("Input");
     fs::create_dir_all(input.join("resources"))?;
-    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/windows-gpui-fixture");
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/windows-gpui-fixture");
     let mut sources = vec![(EXECUTABLE, fixture.clone())];
     sources.extend(SIDECARS.map(|name| (name, base.join(name))));
     for (name, path) in &sources {
@@ -282,7 +305,7 @@ fn main() -> Result<()> {
     checks.package(&config, &repeat, "-repeat")?;
     for name in FILES {
         ensure!(
-            digest(&candidate.join(name))? == digest(&repeat.join(name))?,
+            identical(reader(&candidate.join(name))?, reader(&repeat.join(name))?)?,
             "Repeated packaging changed {name}"
         );
     }
@@ -326,4 +349,13 @@ fn main() -> Result<()> {
         checks.evidence.display()
     );
     Ok(())
+}
+
+#[test]
+fn comparison_handles_uneven_reads_and_trailing_bytes() {
+    let first = || BufReader::with_capacity(2, &b"abcde"[..]);
+    assert!(identical(first(), &b"abcde"[..]).unwrap());
+    for changed in ["abcdX", "abcd", "abcdef"] {
+        assert!(!identical(first(), changed.as_bytes()).unwrap());
+    }
 }

@@ -1,3 +1,4 @@
+use super::EXPECTED_BOWN_VERSION;
 use crate::support::{digest, fixture, run_init, run_package};
 use std::fs;
 use std::io::Read;
@@ -79,9 +80,7 @@ fn init_creates_config_that_packages_and_verifies_from_an_unrelated_directory() 
         "3bf6cd44ab12f523c24d4b58dea44dd41e7df35c6804de1ee28bcb23d65e3081"
     );
     // Independently authored v1 bytes pin order, indentation and no final newline.
-    assert_eq!(
-        fs::read(fixture.output.join("inventory.json")).unwrap(),
-        br#"{
+    let historical_inventory = r#"{
   "schema_version": 1,
   "application": {
     "name": "Demo App",
@@ -107,7 +106,11 @@ fn init_creates_config_that_packages_and_verifies_from_an_unrelated_directory() 
     "name": "bown",
     "version": "0.0.2"
   }
-}"#
+}"#;
+    let expected = historical_inventory.replacen("0.0.2", EXPECTED_BOWN_VERSION, 1);
+    assert_eq!(
+        fs::read_to_string(fixture.output.join("inventory.json")).unwrap(),
+        expected
     );
     let mut archive = ZipArchive::new(std::io::Cursor::new(archive_bytes)).unwrap();
     assert_eq!(archive.len(), 1);
@@ -136,6 +139,17 @@ fn init_creates_config_that_packages_and_verifies_from_an_unrelated_directory() 
         "Verification succeeded: recorded integrity matches the supplied inventory for candidate.zip. This does not establish who published it; this check does not establish runtime portability, installability, or safety to execute.\n"
     );
     assert!(result.stderr.is_empty());
+    let previous = fixture.output.join("previous.json");
+    fs::write(&previous, historical_inventory).unwrap();
+    let old = Command::new(crate::support::executable())
+        .args(["verify", "--inventory"])
+        .arg(previous)
+        .current_dir(&fixture.unrelated)
+        .output()
+        .unwrap();
+    assert_eq!(old.status.code(), Some(0));
+    assert_eq!(old.stdout, result.stdout);
+    assert!(old.stderr.is_empty());
     assert_eq!(fs::read(&fixture.source).unwrap(), fixture.executable);
     assert_eq!(fs::read_to_string(&fixture.config).unwrap(), generated);
 }

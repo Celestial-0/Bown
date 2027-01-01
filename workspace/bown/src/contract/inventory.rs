@@ -1,126 +1,76 @@
-//! Recorded release facts, distinct from native acquisition and byte verification.
-
 use super::{
     ArchivePath, Configuration, INVENTORY_FILE, INVENTORY_MAX_BYTES, MAX_PAYLOAD_FILE_BYTES,
-    MAX_PAYLOAD_FILES, MAX_TOTAL_PAYLOAD_BYTES, SiblingFileName, WINDOWS_X64_TARGET,
+    MAX_PAYLOAD_FILES, MAX_TOTAL_PAYLOAD_BYTES, SiblingFileName, Target, is_sha256_hex,
     reject_destination_collisions, validate_application_name,
 };
 use crate::stream::Measurement;
 use crate::{ARCHIVE_FILE, MAX_ARCHIVE_BYTES};
 use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 
-/// Complete immutable recorded facts. This establishes no archive integrity or
-/// filesystem facts; the consuming native owner retains those responsibilities.
 pub(crate) struct Inventory {
     application_name: String,
     application_version: String,
-    target: &'static str,
+    target: Target,
     archive_filename: SiblingFileName,
     archive: Measurement,
     executable: ArchivePath,
+    // Keep paths sorted for binary search and deterministic JSON output.
     payload: Vec<Payload>,
     producer_version: String,
 }
 
-/// A checked destination and bounded recorded measurement, shared by producer
-/// assembly and hostile archive inspection through read-only access.
 pub(crate) struct Payload {
     path: ArchivePath,
     measurement: Measurement,
 }
 
-// Encoding records belong only to the producer. Declaration order is the v1
-// pretty JSON contract; no semantic value implements unchecked deserialization.
-#[derive(Serialize)]
-struct EncodingInventory<'a> {
+// Field order fixes the JSON bytes. Serde includes these type names in errors.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecodingInventory<S> {
     schema_version: u32,
-    application: EncodingApplication<'a>,
-    target: &'a str,
-    artifact: EncodingArtifact<'a>,
-    executable: &'a str,
-    payload: Vec<EncodingPayload<'a>>,
-    producer: EncodingProducer<'a>,
+    application: DecodingApplication<S>,
+    target: S,
+    artifact: DecodingArtifact<S>,
+    executable: S,
+    payload: Vec<DecodingPayload<S>>,
+    producer: DecodingProducer<S>,
 }
 
-#[derive(Serialize)]
-struct EncodingProducer<'a> {
-    name: &'static str,
-    version: &'a str,
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecodingProducer<S> {
+    name: S,
+    version: S,
 }
 
-#[derive(Serialize)]
-struct EncodingApplication<'a> {
-    name: &'a str,
-    version: &'a str,
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecodingApplication<S> {
+    name: S,
+    version: S,
 }
 
-#[derive(Serialize)]
-struct EncodingArtifact<'a> {
-    kind: &'a str,
-    filename: &'a str,
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecodingArtifact<S> {
+    kind: S,
+    filename: S,
     size_bytes: u64,
-    sha256: &'a str,
+    sha256: S,
     signed: bool,
 }
 
-#[derive(Serialize)]
-struct EncodingPayload<'a> {
-    path: &'a str,
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecodingPayload<S> {
+    path: S,
     size_bytes: u64,
-    sha256: &'a str,
-}
-
-// Untrusted decoding records are separate from the producer and never leave
-// this codec. Nested unknown fields are rejected as strictly as top-level ones.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DecodingInventory {
-    schema_version: u32,
-    application: DecodingApplication,
-    target: String,
-    artifact: DecodingArtifact,
-    executable: String,
-    payload: Vec<DecodingPayload>,
-    producer: DecodingProducer,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DecodingProducer {
-    name: String,
-    version: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DecodingApplication {
-    name: String,
-    version: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DecodingArtifact {
-    kind: String,
-    filename: String,
-    size_bytes: u64,
-    sha256: String,
-    signed: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DecodingPayload {
-    path: String,
-    size_bytes: u64,
-    sha256: String,
+    sha256: S,
 }
 
 impl Inventory {
-    /// Complete producer construction checks the actual recorded set against the
-    /// entire configuration, including repeated sources at distinct destinations.
     pub(crate) fn for_package(
         config: &Configuration,
         mut payload: Vec<Payload>,
@@ -132,21 +82,18 @@ impl Inventory {
         for file in &payload {
             add_payload_size(file.size_bytes(), &mut total)?;
         }
-        validate_payload_set(&payload, config.executable().destination())?;
-        let declared = std::iter::once(config.executable())
-            .chain(config.files())
+        validate_and_sort_payload(&mut payload, config.executable().destination())?;
+        let mut declared: Vec<_> = config
+            .mappings()
             .map(|mapping| mapping.destination().as_str())
-            .collect::<BTreeSet<_>>();
-        let recorded = payload
-            .iter()
-            .map(|file| file.path().as_str())
-            .collect::<BTreeSet<_>>();
+            .collect();
+        declared.sort_unstable();
         ensure!(
-            declared == recorded,
+            declared
+                .into_iter()
+                .eq(payload.iter().map(|file| file.path().as_str())),
             "recorded payload set does not match the release configuration"
         );
-        // Folded spelling is exclusively a collision key, never an output order.
-        payload.sort_by(|left, right| left.path().as_str().cmp(right.path().as_str()));
         let producer_version = env!("CARGO_PKG_VERSION").to_owned();
         semver::Version::parse(&producer_version)
             .context("invalid release inventory producer version")?;
@@ -162,8 +109,6 @@ impl Inventory {
         })
     }
 
-    /// Decode supplied bytes and establish all recorded facts, including the
-    /// actual inventory basename, before a caller may acquire the sibling archive.
     pub(crate) fn parse_json(
         bytes: &[u8],
         inventory_basename: Option<&str>,
@@ -172,24 +117,19 @@ impl Inventory {
             bytes.len() as u64 <= INVENTORY_MAX_BYTES,
             "release inventory exceeds 1 MiB"
         );
-        let record: DecodingInventory =
+        let record: DecodingInventory<String> =
             serde_json::from_slice(bytes).context("invalid release inventory JSON")?;
-        ensure!(
-            record.schema_version == 1,
-            "unsupported release inventory schema_version {}; supported version is 1",
-            record.schema_version
-        );
+        let target = Target::decode(
+            &record.target,
+            record.schema_version,
+            super::Document::Inventory,
+        )?;
         validate_application_name(&record.application.name)?;
         semver::Version::parse(&record.application.version)
             .context("invalid release inventory application version")?;
         ensure!(
             record.application.version.len() <= 128,
             "release inventory application version exceeds 128 bytes"
-        );
-        ensure!(
-            record.target == WINDOWS_X64_TARGET,
-            "unsupported release inventory target {:?}; supported target is {WINDOWS_X64_TARGET}",
-            record.target
         );
         ensure!(
             record.artifact.kind == "zip",
@@ -228,13 +168,13 @@ impl Inventory {
                 &mut total,
             )?);
         }
-        validate_payload_set(&payload, &executable)?;
+        validate_and_sort_payload(&mut payload, &executable)?;
         let archive_filename =
             SiblingFileName::parse(&record.artifact.filename, inventory_basename)?;
         Ok(Self {
             application_name: record.application.name,
             application_version: record.application.version,
-            target: WINDOWS_X64_TARGET,
+            target,
             archive_filename,
             archive,
             executable,
@@ -244,14 +184,14 @@ impl Inventory {
     }
 
     pub(crate) fn to_pretty_json(&self) -> anyhow::Result<Vec<u8>> {
-        let record = EncodingInventory {
-            schema_version: 1,
-            application: EncodingApplication {
+        let record = DecodingInventory::<&str> {
+            schema_version: self.target.schema_version(),
+            application: DecodingApplication {
                 name: &self.application_name,
                 version: &self.application_version,
             },
-            target: self.target,
-            artifact: EncodingArtifact {
+            target: self.target.name(),
+            artifact: DecodingArtifact {
                 kind: "zip",
                 filename: self.archive_filename.as_str(),
                 size_bytes: self.archive_size_bytes(),
@@ -262,13 +202,13 @@ impl Inventory {
             payload: self
                 .payload
                 .iter()
-                .map(|file| EncodingPayload {
+                .map(|file| DecodingPayload {
                     path: file.path().as_str(),
                     size_bytes: file.size_bytes(),
                     sha256: file.sha256(),
                 })
                 .collect(),
-            producer: EncodingProducer {
+            producer: DecodingProducer {
                 name: "bown",
                 version: &self.producer_version,
             },
@@ -285,6 +225,14 @@ impl Inventory {
         &self.archive_filename
     }
 
+    pub(crate) fn executable(&self) -> &ArchivePath {
+        &self.executable
+    }
+
+    pub(crate) fn target(&self) -> Target {
+        self.target
+    }
+
     pub(crate) fn archive_size_bytes(&self) -> u64 {
         self.archive.size_bytes
     }
@@ -295,6 +243,14 @@ impl Inventory {
 
     pub(crate) fn payload(&self) -> &[Payload] {
         &self.payload
+    }
+
+    pub(crate) fn payload_at(&self, path: &str) -> Option<&Payload> {
+        let index = self
+            .payload
+            .binary_search_by(|file| file.path().as_str().cmp(path))
+            .ok()?;
+        Some(&self.payload[index])
     }
 }
 
@@ -358,7 +314,10 @@ fn add_payload_size(size: u64, total: &mut u64) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn validate_payload_set(payload: &[Payload], executable: &ArchivePath) -> anyhow::Result<()> {
+fn validate_and_sort_payload(
+    payload: &mut [Payload],
+    executable: &ArchivePath,
+) -> anyhow::Result<()> {
     reject_destination_collisions(payload.iter().map(Payload::path))?;
     ensure!(
         payload
@@ -366,15 +325,13 @@ fn validate_payload_set(payload: &[Payload], executable: &ArchivePath) -> anyhow
             .any(|file| file.path().as_str() == executable.as_str()),
         "release inventory executable does not identify a payload file"
     );
+    payload.sort_unstable_by(|left, right| left.path().as_str().cmp(right.path().as_str()));
     Ok(())
 }
 
 fn validate_sha256(value: &str, label: &str) -> anyhow::Result<()> {
     ensure!(
-        value.len() == 64
-            && value
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+        is_sha256_hex(value),
         "release inventory {label} SHA-256 must be 64 lowercase hexadecimal characters"
     );
     Ok(())

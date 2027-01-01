@@ -28,7 +28,7 @@ serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.145"
 sha2 = "=0.10.9"
 toml = "=0.9.8"
-windows-sys = { version = "=0.61.2", features = ["Win32_System_SystemInformation"] }
+time = "=0.3.55"
 zip = { version = "=8.6.0", default-features = false }
 
 [dev-dependencies]

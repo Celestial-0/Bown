@@ -1,4 +1,3 @@
-# Root developer command surface for the nested Rust workspace.
 set positional-arguments
 
 manifest := "workspace/Cargo.toml"

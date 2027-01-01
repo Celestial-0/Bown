@@ -1,12 +1,14 @@
-//! Standalone test executable. Forward to Bown except at the chosen verification.
 use std::{
     env, fs,
-    path::Path,
+    path::{Path, PathBuf},
     process::{self, Command},
 };
 
+const FILES: [&str; 2] = ["candidate.zip", "inventory.json"];
+
 fn main() {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    let prepared = PathBuf::from(env::var_os("PREPARED_RUN").unwrap());
     let forward = || {
         Command::new(env::var_os("REAL_BOWN").unwrap())
             .args(&args)
@@ -15,12 +17,35 @@ fn main() {
             .code()
             .unwrap()
     };
+    if args[0] == "package" {
+        assert_eq!(
+            fs::read(&args[2]).unwrap(),
+            fs::read(prepared.join("Input/bown-release.toml")).unwrap()
+        );
+        let dir = Path::new(&args[4]);
+        let source = prepared.join(dir.file_name().unwrap());
+        fs::create_dir(dir).unwrap();
+        for file in FILES {
+            fs::copy(source.join(file), dir.join(file)).unwrap();
+        }
+        return;
+    }
     if args[0] != "verify" {
         process::exit(forward());
     }
     let inventory = Path::new(&args[2]);
     let dir = inventory.parent().unwrap();
     let (branch, diagnostic) = match dir.file_name().unwrap().to_str().unwrap() {
+        name @ ("Candidate" | "Repeat") => {
+            // The CLI's earlier verification applies only to byte-identical copies.
+            for file in FILES {
+                assert!(
+                    fs::read(dir.join(file)).unwrap()
+                        == fs::read(prepared.join(name).join(file)).unwrap()
+                );
+            }
+            return;
+        }
         "Tampered" => (
             "tampered",
             "release archive SHA-256 does not match its inventory",

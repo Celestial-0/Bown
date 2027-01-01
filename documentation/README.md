@@ -2,8 +2,8 @@
 
 Bown is a command-line toolkit for GPUI developers.
 
-Bown 0.0.2 supports Windows x64 only. It packages prebuilt applications into
-unsigned ZIP archives and verifies their contents offline.
+Bown 0.0.3 supports Windows x64 and Linux x64 release inputs. It packages
+prebuilt applications into unsigned ZIP archives and verifies their contents offline.
 
 The manual uses Next.js and Fumadocs. The site shows the version in
 `package.json`. The tests compare it with the Rust workspace version in

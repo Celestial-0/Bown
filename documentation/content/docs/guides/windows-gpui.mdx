@@ -5,7 +5,7 @@ description: Prepare a release candidate for the Windows GPUI fixture and test t
 
 ## Before you start
 
-The example application in `examples/windows-gpui-fixture` has its own Cargo
+The example application in `fixtures/windows-gpui-fixture` has its own Cargo
 workspace and lockfile. The Bown build excludes this application.
 
 The fixture specifies exact versions. It uses Rust `1.100.1`. Cargo gets
@@ -24,7 +24,7 @@ uses the configuration file `.cargo/config.toml`.
 
 ```powershell
 $repository = (Get-Location).Path
-$fixture = Join-Path $repository 'examples/windows-gpui-fixture'
+$fixture = Join-Path $repository 'fixtures/windows-gpui-fixture'
 Set-Location $fixture
 $env:GPUI_FXC_PATH = 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\fxc.exe'
 cargo build --release --locked --jobs 4
@@ -50,7 +50,7 @@ $project = Join-Path $run 'Input'
 $candidate = Join-Path $run 'Candidate'
 $config = Join-Path $project 'bown-release.toml'
 New-Item -ItemType Directory -Path "$project/resources" | Out-Null
-$fixture = Join-Path (Get-Location) 'examples/windows-gpui-fixture'
+$fixture = Join-Path (Get-Location) 'fixtures/windows-gpui-fixture'
 Copy-Item "$fixture/target/x86_64-pc-windows-msvc/release/bown-gpui-fixture.exe" $project
 Copy-Item "$fixture/resources/runtime-marker.svg" "$project/resources"
 Copy-Item "$fixture/LICENSE-MIT", "$fixture/LICENSE-APACHE", "$fixture/THIRD-PARTY-NOTICES.txt", "$fixture/RUST-THIRD-PARTY.html" $project
@@ -98,6 +98,26 @@ if ($LASTEXITCODE -ne 0) { throw 'Verification failed.' }
 The release candidate contains an unsigned ZIP archive and an unsigned
 inventory. `bown verify` checks the bytes in the ZIP archive against the
 inventory. It does not run the fixture.
+
+To check the fixture's runtime requirement separately, save these rules in
+`$run/rules.toml` as UTF-8 text.
+
+```toml
+schema_version = 1
+
+[[files]]
+path = "resources/runtime-marker.svg"
+min_size_bytes = 1
+```
+
+```powershell
+bown verify --inventory "$candidate/inventory.json" --expect "$run/rules.toml" --imports
+if ($LASTEXITCODE -ne 0) { throw 'Candidate check failed.' }
+```
+
+The check requires a nonempty SVG file at the specified path. Only a separate
+launch test can show whether the application displays it. The static import
+report can include DLLs that Windows supplies.
 
 ## 4. Test the extracted application separately [#4-test-the-extracted-app-separately]
 

@@ -1,5 +1,24 @@
 use super::*;
 
+#[test]
+fn configuration_stream_checks_utf8_in_the_probe_before_size() {
+    use std::io;
+
+    let full = || io::repeat(b' ').take(CONFIG_MAX_BYTES);
+    let text = read_config_text(full()).unwrap();
+    assert_eq!(text.len() as u64, CONFIG_MAX_BYTES);
+
+    let error = read_config_text(full().chain(&b" "[..])).unwrap_err();
+    assert_eq!(error.to_string(), "configuration exceeds 1 MiB");
+
+    // The single probe byte splits an otherwise valid UTF-8 character.
+    let error = read_config_text(full().chain("é".as_bytes())).unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<io::Error>().unwrap().kind(),
+        io::ErrorKind::InvalidData
+    );
+}
+
 struct Fixture {
     area: tempfile::TempDir,
     source: PathBuf,
@@ -12,15 +31,7 @@ fn fixture() -> Fixture {
     let area = tempfile::tempdir().unwrap();
     let input = area.path().join("input");
     fs::create_dir(&input).unwrap();
-    let mut executable = vec![0_u8; 512];
-    executable[..2].copy_from_slice(b"MZ");
-    executable[0x3c..0x40].copy_from_slice(&128_u32.to_le_bytes());
-    executable[128..132].copy_from_slice(b"PE\0\0");
-    executable[132..134].copy_from_slice(&0x8664_u16.to_le_bytes());
-    executable[134..136].copy_from_slice(&1_u16.to_le_bytes());
-    executable[148..150].copy_from_slice(&240_u16.to_le_bytes());
-    executable[150..152].copy_from_slice(&2_u16.to_le_bytes());
-    executable[152..154].copy_from_slice(&0x20b_u16.to_le_bytes());
+    let executable = crate::test_pe::executable();
     let source = input.join("app.exe");
     fs::write(&source, &executable).unwrap();
     let config = input.join("release.toml");
@@ -82,35 +93,26 @@ fn real_commit_preserves_a_late_winner_and_cleans_only_owned_staging() {
     assert_eq!(fs::read_dir(fixture.area.path()).unwrap().count(), 3);
 }
 
+#[cfg(windows)]
 #[test]
 fn real_failed_commit_preserves_independent_primary_and_cleanup_causes() {
     use crate::OperationFailure;
-    use std::cell::RefCell;
+    use crate::native::hold_directory_against_deletion;
     use std::error::Error;
-    use std::fs::OpenOptions;
-    use std::os::windows::fs::OpenOptionsExt;
-    use std::rc::Rc;
 
     let fixture = fixture();
     let prepared = prepare(&fixture.config, &fixture.output).unwrap();
-    let obstruction = Rc::new(RefCell::new(None));
-    let held = obstruction.clone();
+    let mut obstruction = None;
     let error = prepared
-        .commit_with(move |owned| {
-            let file = OpenOptions::new()
-                .read(true)
-                .custom_flags(0x0200_0000)
-                .share_mode(0x0000_0003)
-                .open(owned)
-                .unwrap();
-            *held.borrow_mut() = Some((owned.to_path_buf(), file));
+        .commit_with(|owned| {
+            obstruction = Some((owned.to_path_buf(), hold_directory_against_deletion(owned)));
         })
         .unwrap_err();
 
     let failure = error
         .downcast_ref::<OperationFailure>()
         .expect("structured dual failure");
-    let owned = obstruction.borrow().as_ref().unwrap().0.clone();
+    let (owned, held) = obstruction.unwrap();
     let primary = failure
         .primary
         .downcast_ref::<std::io::Error>()
@@ -131,7 +133,7 @@ fn real_failed_commit_preserves_independent_primary_and_cleanup_causes() {
     assert!(!fixture.output.exists());
     assert_eq!(fs::read(&fixture.source).unwrap(), fixture.executable);
     assert!(owned.is_dir());
-    drop(obstruction.borrow_mut().take());
+    drop(held);
     fs::remove_dir_all(owned).unwrap();
 }
 
@@ -157,4 +159,19 @@ fn abandoning_prepared_output_cleans_staging_and_receipt_drop_preserves_committe
     assert_eq!(fs::read_dir(&fixture.output).unwrap().count(), 2);
     assert_eq!(fs::read_dir(fixture.area.path()).unwrap().count(), 2);
     assert_eq!(fs::read(&fixture.source).unwrap(), fixture.executable);
+}
+
+#[test]
+fn even_an_empty_late_directory_wins_and_staging_is_removed() {
+    let fixture = fixture();
+    let error = prepare(&fixture.config, &fixture.output)
+        .unwrap()
+        .commit_with(|_| fs::create_dir(&fixture.output).unwrap())
+        .unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<std::io::Error>().unwrap().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read_dir(fixture.output).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(fixture.area.path()).unwrap().count(), 2);
 }

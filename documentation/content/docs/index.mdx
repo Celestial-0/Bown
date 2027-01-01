@@ -5,8 +5,11 @@ description: Prepare a GPUI application for release and check the contents of it
 
 Bown is a command-line toolkit for GPUI developers.
 
-Bown 0.0.2 supports Windows x64 only. It packages prebuilt applications into
-unsigned ZIP archives and verifies their contents offline.
+Bown 0.0.3 supports Windows x64 and Linux x64 release inputs. It packages
+prebuilt applications into unsigned ZIP archives and verifies their contents offline.
+
+If you use Bown 0.0.2, see [Changes in 0.0.3](/docs/project/v0-0-3) before
+you update your release scripts.
 
 ## Prepare a candidate
 
@@ -17,7 +20,7 @@ Build your application before you run these commands.
 2. List each required runtime file and license notice in the configuration file.
 3. Run `bown package` to create `candidate.zip` and `inventory.json` in a new directory.
 4. Run `bown verify` to compare the ZIP archive with the inventory.
-5. Extract the archive into a separate directory.
+5. If you trust the application, extract the archive into a separate directory on the target system.
 6. Test the application in that directory.
 7. Close the application.
 8. Move the directory to a different location.
@@ -34,13 +37,15 @@ To check a release candidate from Rust, run the
 file formats, file system checks and licenses.
 
 `bown verify` checks the bytes in the archive. It does not extract or run
-files. The archive and the inventory have no signatures. Anyone who replaces
-both files can make them match. A match cannot identify the publisher or
-show that the application runs.
+files. Anyone who replaces the archive and inventory can make them match.
+For a publisher check, supply a detached signature and your own policy.
+You can also require files at specific paths and inspect static Windows DLL
+imports. See [bown verify](/docs/reference/verify) for examples. A successful
+check cannot show that the application runs.
 
 ## Understand the scope
 
-[Current status](/docs/project/status) lists the Windows x64 requirements and
+[Current status](/docs/project/status) lists the release targets and
 limits. [Validation records](/docs/validation) identify the files and systems
 for each test. Earlier research does not establish support for other systems.
 

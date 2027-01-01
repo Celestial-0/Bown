@@ -5,10 +5,13 @@ description: Proposed features for GPUI developers and the requirements for each
 
 Bown is a command-line toolkit for GPUI developers.
 
-Bown 0.0.2 supports Windows x64 only. It packages prebuilt applications into
-unsigned ZIP archives and verifies their contents offline.
+Bown 0.0.3 supports Windows x64 and Linux x64 release inputs. It packages
+prebuilt applications into unsigned ZIP archives and verifies their contents offline.
 
-See [Current status](/docs/project/status) for the available commands.
+See [Changes in 0.0.3](/docs/project/v0-0-3) for Linux packaging, publisher
+signatures, layout rules and static Windows DLL imports. See
+[Current status](/docs/project/status) for the available commands.
+
 The proposals below have no release dates or version numbers. Each proposal
 needs a specific user task, a design and acceptance criteria.
 
@@ -16,18 +19,20 @@ needs a specific user task, a design and acceptance criteria.
 
 Support for other platforms is a goal. Each new platform or archive format
 needs documented requirements and tests on the target system.
-The [Windows validation results](/docs/validation)
-apply only to the files and system in the test record.
+The [validation results](/docs/validation) apply only to the files and
+systems in each test record.
 
 ## Signing and distribution
 
-The current CLI does not sign applications, create installers or publish
+The publisher check applies to inventory bytes. The CLI does not sign
+applications, create installers or publish
 releases. Each proposal must specify who can perform the operation and how
 to protect the credentials. It must also explain how to handle errors.
 Each platform needs separate test results.
 
 ## Updates and hosted workflows
 
+An inventory signature cannot establish that an update is current or authorized.
 An update system must check who authorized the update. Its design must
 specify how to replace files safely and recover from a failed update.
 A hosted service for signing or updates needs a clear use case. Its design

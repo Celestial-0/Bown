@@ -19,12 +19,11 @@ fn json(path: &Path) -> Value {
 const TAMPER: &str = "release archive SHA-256 does not match its inventory";
 const LEGACY: &str = "unknown field `hull_version`";
 
-#[test]
-fn tampered_and_legacy_rejections_are_isolated_and_recorded() {
+fn checked_candidate() -> release_input::PackageFixture {
     let fixture = release_input::fixture();
-    let run = fixture.output;
+    let run = &fixture.output;
     let result = Command::new(env!("CARGO_BIN_EXE_candidate"))
-        .args([process::executable(), &fixture.source, &run])
+        .args([process::executable(), &fixture.source, run])
         .output()
         .unwrap();
     assert!(
@@ -87,7 +86,12 @@ fn tampered_and_legacy_rejections_are_isolated_and_recorded() {
     );
     assert_eq!(checks["nativeLaunch"], "separate check required");
     assert_eq!(checks["runDirectory"], run.to_str().unwrap());
-    assert!(checks["timestampUtc"].as_str().unwrap().ends_with('Z'));
+    let timestamp = checks["timestampUtc"].as_str().unwrap();
+    let pattern: String = timestamp
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '#' } else { c })
+        .collect();
+    assert_eq!(pattern, "####-##-##T##:##:##.###Z");
     let hashes = json(&evidence.join("hashes.json"));
     let hashes = hashes.as_array().unwrap();
     assert_eq!(hashes.len(), 5);
@@ -96,6 +100,7 @@ fn tampered_and_legacy_rejections_are_isolated_and_recorded() {
         assert_eq!(entry["sizeBytes"], data.len());
         assert_eq!(entry["sha256"], release_input::digest(&data));
     }
+    fixture
 }
 
 #[test]
@@ -106,7 +111,7 @@ fn repeated_candidate_preserves_all_six_sources_and_records_evidence() {
         .unwrap_or(fixture.source);
     let run = fixture.output;
     let bown = process::executable();
-    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/windows-gpui-fixture");
+    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/windows-gpui-fixture");
     let inputs = [
         ("bown-gpui-fixture.exe", exe.clone()),
         (
@@ -216,8 +221,8 @@ fn existing_run_directory_is_preserved() {
 
 #[test]
 fn failed_controls_or_unrelated_rejections_never_publish_success_evidence() {
-    let area = tempfile::tempdir().unwrap();
-    let proxy = area.path().join("bown fault proxy.exe");
+    let prepared = checked_candidate();
+    let proxy = prepared.area.path().join("bown fault proxy.exe");
     assert!(
         Command::new("rustc")
             .args(["--edition=2024", "tests/support/candidate_proxy.rs", "-o"])
@@ -232,6 +237,7 @@ fn failed_controls_or_unrelated_rejections_never_publish_success_evidence() {
         let result = Command::new(env!("CARGO_BIN_EXE_candidate"))
             .args([&proxy, &fixture.source, &run])
             .env("REAL_BOWN", process::executable())
+            .env("PREPARED_RUN", &prepared.output)
             .env("BRANCH", branch)
             .env("FAULT", fault)
             .output()

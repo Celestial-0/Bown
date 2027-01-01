@@ -1,6 +1,7 @@
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use std::process::Command;
 
 pub(crate) struct PackageFixture {
@@ -54,7 +55,7 @@ destination = "Demo App.exe"
 pub(crate) fn with_files(mappings: &[(&str, &str)]) -> String {
     let mut config = valid_config().to_string();
     for (source, destination) in mappings {
-        // Literal TOML strings also let rejection cases include Windows backslashes.
+        // Literal TOML strings preserve Windows backslashes.
         config.push_str(&format!(
             "\n[[files]]\nsource = '{source}'\ndestination = '{destination}'\n"
         ));
@@ -64,15 +65,18 @@ pub(crate) fn with_files(mappings: &[(&str, &str)]) -> String {
 
 pub(crate) fn sparse_file(path: &Path, size: u64) -> fs::File {
     let file = fs::File::create(path).unwrap();
-    let result = Command::new("fsutil.exe")
-        .args(["sparse", "setflag", path.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    #[cfg(windows)]
+    {
+        let result = Command::new("fsutil.exe")
+            .args(["sparse", "setflag", path.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
     file.set_len(size).unwrap();
     file
 }

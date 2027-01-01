@@ -3,13 +3,13 @@ use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::fs;
 use std::io::{self, Cursor, Seek, SeekFrom, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-// The marker is beyond this fixture's short local header and more than 1 MiB
-// before its end, outside rawzip's default EOCD search space. After the first
-// traversal reaches EOF, rereading it requires opening the payload stream.
+// Keep the marker outside the local header and rawzip's 1 MiB end-record search
+// so a reread after the first hash identifies payload inspection.
 const INTERIOR: u64 = 512 * 1024;
 
 struct Fixture {
@@ -77,8 +77,210 @@ impl Fixture {
     }
 }
 
+#[test]
+fn public_options_report_layout_evidence_without_changing_integrity_report() {
+    let fixture = Fixture::new();
+    let rules = fixture.area.path().join("rules.toml");
+    fs::write(
+        &rules,
+        "schema_version = 1\n\n[[files]]\npath = \"Demo.exe\"\nmin_size_bytes = 1\n",
+    )
+    .unwrap();
+    let inventory_before = fs::read(&fixture.inventory_path).unwrap();
+    let archive_before = fs::read(&fixture.archive_path).unwrap();
+
+    let report = verify_with_options(
+        &fixture.inventory_path,
+        VerificationOptions::default().with_expected_layout(&rules),
+    )
+    .unwrap();
+
+    assert_eq!(report.integrity.payload_count, 1);
+    assert_eq!(
+        report.integrity.archive_size_bytes,
+        archive_before.len() as u64
+    );
+    assert_eq!(report.layout.unwrap().files_checked, 1);
+    assert_eq!(fs::read(&fixture.inventory_path).unwrap(), inventory_before);
+    assert_eq!(fs::read(&fixture.archive_path).unwrap(), archive_before);
+}
+
 fn digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
+}
+
+fn combined_fixture(target: &str, schema_version: u64) -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let area = tempfile::tempdir().unwrap();
+    let inventory_path = area.path().join("inventory.json");
+    let archive_path = area.path().join("candidate.zip");
+    let payload = [
+        ("bin/App.exe", b"not a PE image".as_slice()),
+        ("bin/resources/marker.dat", b"runtime".as_slice()),
+    ];
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    for (path, bytes) in payload {
+        let mode = if schema_version == 2 && path == "bin/App.exe" {
+            0o755
+        } else {
+            0o644
+        };
+        zip.start_file(
+            path,
+            SimpleFileOptions::default()
+                .compression_method(CompressionMethod::Stored)
+                .unix_permissions(mode),
+        )
+        .unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    let mut archive_bytes = zip.finish().unwrap().into_inner();
+    if schema_version == 2 {
+        let mut central = archive_bytes
+            .windows(4)
+            .position(|bytes| bytes == b"PK\x01\x02")
+            .unwrap();
+        for (path, _) in payload {
+            let name_len = usize::from(u16::from_le_bytes(
+                archive_bytes[central + 28..central + 30]
+                    .try_into()
+                    .unwrap(),
+            ));
+            let extra_len = usize::from(u16::from_le_bytes(
+                archive_bytes[central + 30..central + 32]
+                    .try_into()
+                    .unwrap(),
+            ));
+            let comment_len = usize::from(u16::from_le_bytes(
+                archive_bytes[central + 32..central + 34]
+                    .try_into()
+                    .unwrap(),
+            ));
+            archive_bytes[central + 5] = 3;
+            let mode = if path == "bin/App.exe" {
+                0o100755_u16
+            } else {
+                0o100644_u16
+            };
+            archive_bytes[central + 40..central + 42].copy_from_slice(&mode.to_le_bytes());
+            central += 46 + name_len + extra_len + comment_len;
+        }
+    }
+    fs::write(&archive_path, &archive_bytes).unwrap();
+    let inventory = serde_json::json!({
+        "schema_version": schema_version,
+        "application": { "name": "Demo", "version": "1.2.3" },
+        "target": target,
+        "artifact": {
+            "kind": "zip",
+            "filename": "candidate.zip",
+            "size_bytes": archive_bytes.len(),
+            "sha256": digest(&archive_bytes),
+            "signed": false,
+        },
+        "executable": "bin/App.exe",
+        "payload": payload.iter().map(|(path, bytes)| serde_json::json!({
+            "path": path,
+            "size_bytes": bytes.len(),
+            "sha256": digest(bytes),
+        })).collect::<Vec<_>>(),
+        "producer": { "name": "bown", "version": "0.0.1" },
+    });
+    fs::write(
+        &inventory_path,
+        serde_json::to_vec_pretty(&inventory).unwrap(),
+    )
+    .unwrap();
+    let rules_path = area.path().join("rules.toml");
+    fs::write(
+        &rules_path,
+        "schema_version = 1\n\n[[files]]\npath = \"resources/marker.dat\"\nmin_size_bytes = 7\n",
+    )
+    .unwrap();
+    (area, inventory_path, rules_path)
+}
+
+fn sign_fixture(inventory: &Path, area: &Path) -> (PathBuf, PathBuf) {
+    const PRINCIPAL: &str = "release@example.org";
+    let keys = tempfile::tempdir().unwrap();
+    let key = keys.path().join("key");
+    let keygen = Command::new("ssh-keygen")
+        .current_dir(keys.path())
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", "fixture", "-f"])
+        .arg(&key)
+        .output()
+        .expect("OpenSSH ssh-keygen is required for publisher interoperability");
+    assert!(keygen.status.success(), "{keygen:?}");
+    let signed = Command::new("ssh-keygen")
+        .current_dir(keys.path())
+        .args(["-q", "-Y", "sign", "-f"])
+        .arg(&key)
+        .args(["-n", "bown-inventory", "-O", "hashalg=sha512"])
+        .arg(inventory)
+        .output()
+        .expect("OpenSSH ssh-keygen is required for publisher interoperability");
+    assert!(signed.status.success(), "{signed:?}");
+    let signature = area.join("inventory.sig");
+    fs::rename(inventory.with_file_name("inventory.json.sig"), &signature).unwrap();
+    let policy = area.join("allow");
+    fs::write(
+        &policy,
+        format!(
+            "{PRINCIPAL} {}",
+            fs::read_to_string(keys.path().join("key.pub")).unwrap()
+        ),
+    )
+    .unwrap();
+    drop(keys);
+    (signature, policy)
+}
+
+#[test]
+fn public_options_apply_publisher_layout_and_import_checks_without_cli_features() {
+    for (target, schema_version, expected_imports) in [
+        ("x86_64-pc-windows-msvc", 1, ImportReport::Incomplete),
+        ("x86_64-unknown-linux-gnu", 2, ImportReport::Unavailable),
+    ] {
+        let (area, inventory, rules) = combined_fixture(target, schema_version);
+        let (signature, allowed_signers) = sign_fixture(&inventory, area.path());
+        let inputs = [
+            fs::read(&inventory).unwrap(),
+            fs::read(inventory.with_file_name("candidate.zip")).unwrap(),
+            fs::read(&rules).unwrap(),
+            fs::read(&signature).unwrap(),
+            fs::read(&allowed_signers).unwrap(),
+        ];
+
+        let report = verify_with_options(
+            &inventory,
+            VerificationOptions::default()
+                .with_publisher(PublisherPolicy {
+                    signature: &signature,
+                    allowed_signers: &allowed_signers,
+                    principal: "release@example.org",
+                    revoked_keys: None,
+                })
+                .with_expected_layout(&rules)
+                .with_imports(),
+        )
+        .unwrap();
+
+        assert_eq!(report.publisher.unwrap().principal, "release@example.org");
+        assert_eq!(report.layout.unwrap().files_checked, 1);
+        assert!(matches!(
+            (report.imports.unwrap(), expected_imports),
+            (ImportReport::Incomplete, ImportReport::Incomplete)
+                | (ImportReport::Unavailable, ImportReport::Unavailable)
+        ));
+        assert_eq!(fs::read(&inventory).unwrap(), inputs[0]);
+        assert_eq!(
+            fs::read(inventory.with_file_name("candidate.zip")).unwrap(),
+            inputs[1]
+        );
+        assert_eq!(fs::read(&rules).unwrap(), inputs[2]);
+        assert_eq!(fs::read(&signature).unwrap(), inputs[3]);
+        assert_eq!(fs::read(&allowed_signers).unwrap(), inputs[4]);
+        assert_eq!(fs::read_dir(area.path()).unwrap().count(), 5);
+    }
 }
 
 #[derive(Debug, Default)]
@@ -116,8 +318,7 @@ fn covers_interior(offset: u64, count: usize) -> bool {
     offset <= INTERIOR && offset + count as u64 > INTERIOR
 }
 
-// Bridge ordinary faulting content streams to rawzip without restoring a
-// private cursor and potentially replacing the failure we want to preserve.
+// Restoring the cursor could mask the original stream error.
 struct StandardReader<'a, R>(&'a RefCell<R>);
 
 impl<R: Read + Seek> ReaderAt for StandardReader<'_, R> {
@@ -164,7 +365,6 @@ impl Read for FaultingStream {
             return Ok(0);
         }
         let offset = self.bytes.position();
-        // Return short reads without imposing a parser call or chunk schedule.
         let capacity = buffer.len().min(4093);
         if matches!(self.fault, Fault::HeaderRead) && self.reads.initial_eof && offset < 30 {
             self.fired = true;
@@ -219,16 +419,15 @@ fn verify_stream(
     fixture: &Fixture,
     stream: &RefCell<FaultingStream>,
 ) -> anyhow::Result<IntegrityReport> {
-    let owner = ReadOnlyArchive::open(&fixture.inventory_path).unwrap();
-    // Keep the acquired inventory and checked facts; substitute only the content
-    // reader. The Windows tests below instead forward the acquired FileReader.
+    let owner = ReadOnlyArchive::open(&fixture.inventory_path, None).unwrap();
     ReadOnlyArchive {
+        publisher: owner.publisher,
         inventory: owner.inventory,
         _inventory_file: owner._inventory_file,
         reader: StandardReader(stream),
-        archive_size: owner.archive_size,
     }
-    .verify()
+    .verify(VerificationOptions::default())
+    .map(|report| report.integrity)
 }
 
 fn assert_io_cause(error: &anyhow::Error, code: i32) {
@@ -391,8 +590,9 @@ mod windows {
 
     fn verify_observed(fixture: &Fixture) -> (anyhow::Result<IntegrityReport>, Protection) {
         let protection = RefCell::new(Protection::default());
-        let owner = ReadOnlyArchive::open(&fixture.inventory_path).unwrap();
+        let owner = ReadOnlyArchive::open(&fixture.inventory_path, None).unwrap();
         let result = ReadOnlyArchive {
+            publisher: owner.publisher,
             inventory: owner.inventory,
             _inventory_file: owner._inventory_file,
             reader: ObservedFile {
@@ -400,9 +600,9 @@ mod windows {
                 fixture,
                 protection: &protection,
             },
-            archive_size: owner.archive_size,
         }
-        .verify();
+        .verify(VerificationOptions::default())
+        .map(|report| report.integrity);
         (result, protection.into_inner())
     }
 
@@ -470,4 +670,71 @@ mod windows {
             "Windows payload SHA failure: both files denied write/delete/rename at {protection:?}; both released unchanged"
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn fifo_without_a_writer_cannot_stall_verification() {
+    use std::time::{Duration, Instant};
+    const PROBE: &str = "BOWN_TEST_FIFO_INPUT";
+    // A test filter matching nothing also exits 0.
+    const REJECTED: i32 = 42;
+    if let Some(path) = std::env::var_os(PROBE) {
+        let error = crate::verify(Path::new(&path)).unwrap_err();
+        assert!(format!("{error:#}").contains("not a regular file"));
+        std::process::exit(REJECTED);
+    }
+
+    for name in ["candidate.zip", "inventory.json"] {
+        let fixture = Fixture::new();
+        let fifo = fixture.area.path().join(name);
+        fs::remove_file(&fifo).unwrap();
+        assert!(
+            Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "verify::tests::fifo_without_a_writer_cannot_stall_verification",
+            ])
+            .env(PROBE, &fixture.inventory_path)
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert_eq!(status.code(), Some(REJECTED), "FIFO: {fifo:?}");
+                break;
+            }
+            if Instant::now() > deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("verification blocked opening {fifo:?}");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn verification_uses_the_open_archive_even_if_the_path_is_replaced() {
+    let fixture = Fixture::new();
+    let owner = ReadOnlyArchive::open(&fixture.inventory_path, None).unwrap();
+    fs::remove_file(&fixture.archive_path).unwrap();
+    fs::write(&fixture.archive_path, b"replacement").unwrap();
+    assert_eq!(
+        owner
+            .verify(VerificationOptions::default())
+            .unwrap()
+            .integrity
+            .payload_count,
+        1
+    );
+    assert!(verify(&fixture.inventory_path).is_err());
+    assert_eq!(fs::read(fixture.archive_path).unwrap(), b"replacement");
 }

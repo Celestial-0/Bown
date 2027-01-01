@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Collect notices from locked Cargo metadata filtered for x86_64-pc-windows-msvc.
+//! Requires locked Cargo metadata filtered for x86_64-pc-windows-msvc.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::{env, fs};
@@ -122,7 +123,7 @@ fn is_notice(path: &Path) -> bool {
 
 const FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../examples/windows-gpui-fixture"
+    "/../../fixtures/windows-gpui-fixture"
 );
 
 #[derive(Deserialize)]
@@ -134,7 +135,7 @@ struct Supplement {
 
 fn add_supplements(
     record: &mut Record<'_>,
-    sections: &mut Vec<String>,
+    notices: &mut String,
     supplements: &[Supplement],
 ) -> Result<()> {
     let licenses = Path::new(FIXTURE).join("licenses");
@@ -152,7 +153,7 @@ fn add_supplements(
             Some(entry.source.clone()),
             text.as_bytes(),
         ));
-        sections.push(format!("\n--- Supplement: {} ---\n{text}\n", entry.source));
+        writeln!(notices, "\n\n--- Supplement: {} ---\n{text}", entry.source)?;
     }
     // These archives omit the terms. Keep the manifest authors without guessing a copyright.
     if no_texts
@@ -167,7 +168,7 @@ fn add_supplements(
             None,
             text.as_bytes(),
         ));
-        sections.push(format!("\n{text}"));
+        write!(notices, "\n\n{text}")?;
     }
     // The upstream grant needs the complete selected Apache terms alongside it.
     if package.name == "zune-inflate" {
@@ -176,13 +177,12 @@ fn add_supplements(
         let (_, terms) = license
             .split_once("                                 Apache License")
             .context("missing Apache License heading")?;
-        sections.push(format!("\nApache License{terms}"));
+        write!(notices, "\n\nApache License{terms}")?;
     }
     Ok(())
 }
 
-// ring embeds grants in source headers, including inactive architecture sources.
-// A run of adjacent lines starting with the same marker forms a single comment.
+// ring embeds grants even in sources for other architectures.
 fn license_comments(mut source: &str) -> String {
     let mut headers = Vec::new();
     while let Some(start) = source.find(['/', '#', ';']) {
@@ -223,7 +223,7 @@ fn notice_path(root: &Path, path: &Path) -> Result<String> {
         .replace('\\', "/"))
 }
 
-fn add_notices(record: &mut Record<'_>, sections: &mut Vec<String>) -> Result<()> {
+fn add_notices(record: &mut Record<'_>, notices: &mut String) -> Result<()> {
     let package = record.package;
     let root = package
         .manifest_path
@@ -244,13 +244,14 @@ fn add_notices(record: &mut Record<'_>, sections: &mut Vec<String>) -> Result<()
     let sort_key = |path: &PathBuf| PathBuf::from(path.to_string_lossy().to_lowercase());
     texts.sort_by_cached_key(sort_key);
     texts.dedup_by(|a, b| a.as_os_str().eq_ignore_ascii_case(b.as_os_str()));
-    for path in &texts {
-        let relative = notice_path(root, path)?;
-        let data = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-        sections.push(format!(
-            "\n--- {relative} ---\n{}\n",
+    for path in texts {
+        let relative = notice_path(root, &path)?;
+        let data = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+        writeln!(
+            notices,
+            "\n\n--- {relative} ---\n{}",
             String::from_utf8_lossy(&data)
-        ));
+        )?;
         record
             .notice_files
             .push(NoticeFile::new(relative, None, &data));
@@ -275,9 +276,10 @@ fn add_notices(record: &mut Record<'_>, sections: &mut Vec<String>) -> Result<()
                     None,
                     headers.as_bytes(),
                 ));
-                sections.push(format!(
-                    "\n--- License comments: {relative} ---\n{headers}\n"
-                ));
+                writeln!(
+                    notices,
+                    "\n\n--- License comments: {relative} ---\n{headers}"
+                )?;
             }
         }
     }
@@ -286,9 +288,9 @@ fn add_notices(record: &mut Record<'_>, sections: &mut Vec<String>) -> Result<()
 
 // Preserve the original ledger's ASCII JSON, including UTF-16 surrogate pairs.
 fn pretty_json(value: &impl Serialize) -> Result<String> {
-    use std::fmt::Write;
-    let mut output = String::new();
-    for unit in serde_json::to_string_pretty(value)?.encode_utf16() {
+    let json = serde_json::to_string_pretty(value)?;
+    let mut output = String::with_capacity(json.len() + 1);
+    for unit in json.encode_utf16() {
         if unit < 127 {
             output.push(unit as u8 as char);
         } else {
@@ -359,28 +361,29 @@ fn main() -> Result<ExitCode> {
         Path::new(FIXTURE).join("licenses/supplements.json"),
     )?)?;
     let mut records = selected(&metadata)?;
-    let mut sections = vec![INTRO.to_owned()];
+    let mut notice_text = INTRO.to_owned();
     let mut missing = Vec::new();
     for record in &mut records {
         let package = record.package;
         let name = &package.name;
         let version = &package.version;
-        sections.push(format!(
-            "\n{}\n{name} {version}\n\
+        writeln!(
+            notice_text,
+            "\n\n{}\n{name} {version}\n\
              Declared license: {}\n\
              Authors from manifest: {}\n\
-             Source: https://crates.io/crates/{name}/{version}\n",
+             Source: https://crates.io/crates/{name}/{version}",
             "=".repeat(72),
             package.license.as_deref().unwrap_or("None"),
             package.authors.join(", ")
-        ));
-        add_notices(record, &mut sections)?;
-        add_supplements(record, &mut sections, &supplements)?;
+        )?;
+        add_notices(record, &mut notice_text)?;
+        add_supplements(record, &mut notice_text, &supplements)?;
         if record.notice_files.is_empty() {
             missing.push(format!("{name} {version}"));
         }
     }
-    write(notices, &sections.join("\n"))?;
+    write(notices, &notice_text)?;
     write(ledger, &pretty_json(&records)?)?;
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]

@@ -1,6 +1,6 @@
 use super::fixtures::{
-    VerificationFixture, assert_verify_failure, read_u32, refresh_archive_record, run_verify,
-    verification_fixture, verification_snapshot, write_u32, zip_layout,
+    VerificationFixture, assert_verify_failure, assert_verify_success, read_u32,
+    refresh_archive_record, verification_fixture, write_u32, zip_layout,
 };
 use std::fs;
 
@@ -181,66 +181,52 @@ fn rejects_zip64_locator_disk_disagreement() {
 
 #[test]
 fn rejects_inconsistent_zip64_chains_even_after_a_valid_directory_signature() {
-    for mutation in [
-        "short-record",
-        "long-record",
-        "overflow-record",
-        "wrong-locator",
-        "outside-locator",
-        "bad-locator-signature",
-        "classic-size",
-        "classic-offset",
-        "classic-count",
-        "classic-disk-count",
-        "classic-disk",
-    ] {
-        let fixture = verification_fixture(&[("Demo.exe", b"independent payload")]);
-        let mut layout = add_zip64_end(&fixture, false);
-        let mut bytes = fs::read(&fixture.archive).unwrap();
-        let trailer = b"PK\x05\x05\0\0";
-        bytes.splice(layout.head..layout.head, trailer.iter().copied());
-        layout.head += trailer.len();
-        layout.locator += trailer.len();
-        layout.end += trailer.len();
-        write_u64(&mut bytes, layout.head + 40, 60);
-        write_u64(&mut bytes, layout.locator + 8, layout.head as u64);
-        write_u32(&mut bytes, layout.end + 12, 60);
-        fs::write(&fixture.archive, &bytes).unwrap();
-        refresh_archive_record(&fixture);
-        assert_verify_success(&fixture);
+    let fixture = verification_fixture(&[("Demo.exe", b"independent payload")]);
+    let mut layout = add_zip64_end(&fixture, false);
+    let mut original = fs::read(&fixture.archive).unwrap();
+    let trailer = b"PK\x05\x05\0\0";
+    original.splice(layout.head..layout.head, trailer.iter().copied());
+    layout.head += trailer.len();
+    layout.locator += trailer.len();
+    layout.end += trailer.len();
+    write_u64(&mut original, layout.head + 40, 60);
+    write_u64(&mut original, layout.locator + 8, layout.head as u64);
+    write_u32(&mut original, layout.end + 12, 60);
+    fs::write(&fixture.archive, &original).unwrap();
+    refresh_archive_record(&fixture);
+    assert_verify_success(&fixture);
 
-        match mutation {
-            "short-record" => write_u64(&mut bytes, layout.head + 4, 43),
-            "long-record" => write_u64(&mut bytes, layout.head + 4, 45),
-            "overflow-record" => write_u64(&mut bytes, layout.head + 4, u64::MAX),
-            "wrong-locator" => write_u64(&mut bytes, layout.locator + 8, layout.head as u64 + 1),
-            "outside-locator" => write_u64(&mut bytes, layout.locator + 8, u64::MAX),
-            "bad-locator-signature" => bytes[layout.locator] ^= 1,
-            "classic-size" => write_u32(&mut bytes, layout.end + 12, 0),
-            "classic-offset" => write_u32(&mut bytes, layout.end + 16, 0),
-            "classic-count" => {
-                bytes[layout.end + 10..layout.end + 12].copy_from_slice(&2_u16.to_le_bytes())
-            }
-            "classic-disk-count" => {
-                bytes[layout.end + 8..layout.end + 10].copy_from_slice(&0_u16.to_le_bytes())
-            }
-            "classic-disk" => bytes[layout.end + 4] = 1,
-            _ => unreachable!(),
-        }
+    let reject = |offset: usize, replacement: &[u8], diagnostic: &str| {
+        let mut bytes = original.clone();
+        bytes[offset..offset + replacement.len()].copy_from_slice(replacement);
+        assert_ne!(bytes, original);
         fs::write(&fixture.archive, bytes).unwrap();
         refresh_archive_record(&fixture);
-
-        let diagnostic = match mutation {
-            // The dependency probes this address before returning an archive;
-            // Windows rejects it before the private end-chain check can run.
-            "outside-locator" => "malformed or unsupported ZIP archive",
-            // Conflicting classic offset zero selects a local header after
-            // ZIP64 fallback, so directory parsing itself must reject it.
-            "classic-offset" => "malformed ZIP central directory",
-            _ => "ZIP central-directory extent",
-        };
         assert_verify_failure(&fixture, diagnostic);
+    };
+    let extent = "ZIP central-directory extent";
+    for size in [43, 45, u64::MAX] {
+        reject(layout.head + 4, &size.to_le_bytes(), extent);
     }
+    let wrong_head = layout.head as u64 + 1;
+    reject(layout.locator + 8, &wrong_head.to_le_bytes(), extent);
+    reject(layout.locator, &[original[layout.locator] ^ 1], extent);
+    reject(layout.end + 12, &0_u32.to_le_bytes(), extent);
+    reject(layout.end + 10, &2_u16.to_le_bytes(), extent);
+    reject(layout.end + 8, &0_u16.to_le_bytes(), extent);
+    reject(layout.end + 4, &[1], extent);
+    // The dependency probes this address before returning an archive.
+    reject(
+        layout.locator + 8,
+        &u64::MAX.to_le_bytes(),
+        "malformed or unsupported ZIP archive",
+    );
+    // A classic offset of zero selects a local header after ZIP64 fallback.
+    reject(
+        layout.end + 16,
+        &0_u32.to_le_bytes(),
+        "malformed ZIP central directory",
+    );
 }
 
 #[test]
@@ -249,12 +235,10 @@ fn accepts_optional_partial_sentinel_and_extensible_zip64_end_records() {
         let fixture = verification_fixture(&[("Demo.exe", b"independent payload")]);
         let layout = add_zip64_end(&fixture, sentinels);
         let mut bytes = fs::read(&fixture.archive).unwrap();
-        // The current producer may use stored-entry version 10 for offset-only
-        // ZIP64. End geometry must not invent a minimum-version restriction.
+        // Offset-only ZIP64 can use stored-entry version 10.
         bytes[layout.head + 12..layout.head + 16].copy_from_slice(&[10, 0, 10, 0]);
         if sentinels {
-            // Only one field needs its ZIP64 sentinel; every other classic
-            // declaration remains literal and must agree.
+            // Only the offset needs a ZIP64 sentinel.
             bytes[layout.end + 8..layout.end + 12].copy_from_slice(&[1, 0, 1, 0]);
             write_u32(&mut bytes, layout.end + 12, 54);
         }
@@ -305,10 +289,8 @@ fn rejects_a_zip64_end_chain_overlapping_directory_signature_metadata() {
     let fixture = verification_fixture(&[("Demo.exe", b"independent payload")]);
     let layout = add_zip64_end(&fixture, false);
     let mut bytes = fs::read(&fixture.archive).unwrap();
-    // A framed signature's body covers the entire apparent ZIP64 chain. The
-    // dependency recognizes that inner chain even though its declared directory
-    // extends beyond the ZIP64 start. Merely validating the outer classic size
-    // would hide two conflicting physical interpretations.
+    // rawzip recognizes the ZIP64 chain inside the signature body even though
+    // the declared central directory overlaps that chain.
     bytes.splice(
         layout.head..layout.head,
         b"PK\x05\x05\x4c\0".iter().copied(),
@@ -339,20 +321,16 @@ fn rejects_nonrecord_directory_gaps_and_broken_zip64_adjacency() {
 
         assert_verify_failure(&fixture, "malformed ZIP central directory");
     }
-    for gap in ["before-zip64", "before-locator", "before-classic"] {
-        let fixture = verification_fixture(&[("Demo.exe", b"independent payload")]);
-        let layout = add_zip64_end(&fixture, false);
-        let mut bytes = fs::read(&fixture.archive).unwrap();
-        match gap {
-            "before-zip64" => {
-                bytes.insert(layout.head, b'g');
-                write_u64(&mut bytes, layout.locator + 1 + 8, (layout.head + 1) as u64);
-                write_u64(&mut bytes, layout.head + 1 + 40, 55);
-                write_u32(&mut bytes, layout.end + 1 + 12, 55);
-            }
-            "before-locator" => bytes.insert(layout.locator, b'g'),
-            "before-classic" => bytes.insert(layout.end, b'g'),
-            _ => unreachable!(),
+    let fixture = verification_fixture(&[("Demo.exe", b"independent payload")]);
+    let layout = add_zip64_end(&fixture, false);
+    let original = fs::read(&fixture.archive).unwrap();
+    for gap in [layout.head, layout.locator, layout.end] {
+        let mut bytes = original.clone();
+        bytes.insert(gap, b'g');
+        if gap == layout.head {
+            write_u64(&mut bytes, layout.locator + 1 + 8, (layout.head + 1) as u64);
+            write_u64(&mut bytes, layout.head + 1 + 40, 55);
+            write_u32(&mut bytes, layout.end + 1 + 12, 55);
         }
         fs::write(&fixture.archive, bytes).unwrap();
         refresh_archive_record(&fixture);
@@ -449,8 +427,7 @@ fn rejects_missing_truncated_and_nonzero_zip64_entry_disks() {
     }
 }
 
-// Bits 1/2/4 select the optional uncompressed/compressed/local-offset values
-// before ZIP64's four-byte disk override. Each supplied suffix is one field.
+// Bits 1, 2 and 4 put the uncompressed size, compressed size and local offset before the disk number.
 fn zip64_entry_disk_fixture(prefix_fields: u8, disks: &[&[u8]]) -> VerificationFixture {
     let fixture = verification_fixture(&[("Demo.exe", b"independent payload")]);
     let mut bytes = fs::read(&fixture.archive).unwrap();
@@ -492,8 +469,7 @@ struct Zip64Layout {
     end: usize,
 }
 
-// A complete small ZIP64 end chain, authored from wire fields independently of
-// the production parser. Entry headers may legitimately keep classic values.
+// ZIP64 end records can coexist with classic entry headers.
 fn add_zip64_end(fixture: &VerificationFixture, sentinels: bool) -> Zip64Layout {
     let mut bytes = fs::read(&fixture.archive).unwrap();
     let layout = zip_layout(&bytes);
@@ -532,13 +508,4 @@ fn read_u64(bytes: &[u8], offset: usize) -> u64 {
 
 fn write_u64(bytes: &mut [u8], offset: usize, value: u64) {
     bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-}
-
-fn assert_verify_success(fixture: &VerificationFixture) {
-    let before = verification_snapshot(fixture);
-    let result = run_verify(fixture);
-    assert_eq!(result.status.code(), Some(0), "{result:?}");
-    assert!(result.stderr.is_empty(), "{result:?}");
-    assert!(String::from_utf8_lossy(&result.stdout).contains("recorded integrity matches"));
-    assert_eq!(verification_snapshot(fixture), before);
 }

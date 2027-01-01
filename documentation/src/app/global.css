@@ -184,7 +184,6 @@
   }
 }
 
-/* Fumadocs scroll-lock compensation */
 html > body[data-scroll-locked] {
   /* biome-ignore lint/complexity/noImportantStyles: overrides Radix scroll-lock inline margin */
   margin-right: 0px !important;

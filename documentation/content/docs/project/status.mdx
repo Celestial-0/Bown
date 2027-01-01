@@ -1,20 +1,28 @@
 ---
 title: Current status
-description: Bown 0.0.2 commands, supported inputs and Windows x64 requirements.
+description: Bown 0.0.3 commands, release targets and limits of offline verification.
 ---
 
 Bown is a command-line toolkit for GPUI developers.
 
-Bown 0.0.2 supports Windows x64 only. It packages prebuilt applications into
-unsigned ZIP archives and verifies their contents offline.
+Bown 0.0.3 supports Windows x64 and Linux x64 release inputs. It packages
+prebuilt applications into unsigned ZIP archives and verifies their contents offline.
 
-## Bown 0.0.2
+## Bown 0.0.3
 
-This version adds a [Rust verification example](/docs/reference/verify#rust-example)
-and documentation for the public API. The commands and file formats are unchanged.
+The release target describes the application. The host is the computer that
+runs Bown. The CLI and library have verification code for Windows, Linux and
+macOS. A macOS host can check a Windows or Linux candidate. Bown has no macOS
+release target.
 
-To build Bown, use Rust 1.96.0 or later and the Microsoft C++ build tools
-(MSVC). The command-line interface (CLI) needs the x64 Microsoft Visual C++ runtime.
+The [0.0.3 checks](/docs/validation#bown-0-0-3) cover Windows and Linux under
+WSL2. Final native qualification is pending. The
+[GPUI launch results](/docs/validation#bown-002-on-windows-x64) apply only to
+the recorded 0.0.2 build. See [Changes in 0.0.3](/docs/project/v0-0-3) for
+upgrade instructions.
+
+To build Bown, use Rust 1.96.0 or later. On Windows, install the Microsoft C++
+build tools (MSVC). The Windows CLI needs the x64 Microsoft Visual C++ runtime.
 
 ## Available from crates.io
 
@@ -23,21 +31,22 @@ The [bown package](https://crates.io/crates/bown) includes the CLI and the
 install the latest published CLI. Use `bown --version` to check its version.
 
 The published version can differ from the version in this manual.
-To install from a 0.0.2 checkout, run `cargo install --path workspace/bown --locked`
-from the repository root. For this build, `bown --version` shows `bown 0.0.2`.
+To install from this checkout, run `cargo install --path workspace/bown --locked`
+from the repository root. For this build, `bown --version` shows `bown 0.0.3`.
 
 The GPUI example has its own lockfile. The Bown build excludes it. Follow
 [Getting started](/docs/guides/getting-started) to prepare your first candidate.
 
 ## Supported workflow
 
-- [bown init](/docs/reference/init) creates a version-1 TOML configuration file. Supply the application name, version and path to the executable.
-- [bown package](/docs/reference/package) packages the Windows x64 PE32+ executable and the resources, DLLs and notices you list. It writes `candidate.zip` and `inventory.json` to a new directory.
+- [bown init](/docs/reference/init) creates a TOML configuration file. Supply the application name, version and path to the executable.
+- [bown package](/docs/reference/package) packages the executable and the files you list. It writes `candidate.zip` and `inventory.json` to a new directory.
 - [bown verify](/docs/reference/verify) checks the archive and each file against the inventory. It does not extract or run any files.
 
-The only supported target is `x86_64-pc-windows-msvc`. List each input file in
-the configuration file. Bown does not build applications or find missing
-dependencies. See [Release configuration](/docs/reference/configuration) and
+For Windows x64, use the default `x86_64-pc-windows-msvc` target and a PE32+
+executable (schema 1). For Linux x64, select `x86_64-unknown-linux-gnu` and
+supply an ELF64 executable (schema 2). Bown does not build applications or
+add dependencies automatically. See [Release configuration](/docs/reference/configuration) and
 [Archive and inventory](/docs/reference/package-format) for the file formats.
 
 After you install Bown and its runtime dependencies, all three commands work
@@ -47,18 +56,18 @@ instructions on cleanup and when to try again.
 
 ## Limits of verification [#integrity-is-not-authentication]
 
-The archive and the inventory have no signatures. Anyone who replaces both
-files can make them match. A match cannot identify the publisher or show that
-the application is safe to run. Test installation and operation separately
-on each system you intend to support.
+Anyone who replaces the archive and inventory can make them match. To check
+the publisher, require a detached OpenSSH signature under an independent
+policy. Use `--expect` for independent layout rules. Use `--imports` for
+advice about static Windows imports. See the [Rust example](/docs/reference/verify#rust-example)
+for library use. No check proves that the application is safe to run.
+Test a trusted application separately on each target system.
 
 ## Not implemented
 
-This release does not sign, install, publish or update applications. It includes
-no hosted services or tools for continuous integration (CI).
+This release does not sign, install, publish or update applications. The
+repository has continuous integration (CI) workflows for Bown itself. The CLI
+does not provide a hosted service or manage CI for your application.
 The [Roadmap](/docs/project/roadmap) describes proposals for other platforms,
 a GPUI component registry and a runtime for user interfaces that agents generate.
 These proposals have no release dates.
-
-See the [Windows validation results](/docs/validation) for the tested Bown
-0.0.2 build and GPUI application.

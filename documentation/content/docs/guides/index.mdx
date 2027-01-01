@@ -1,11 +1,11 @@
 ---
 title: Guides
-description: Prepare a Windows x64 release candidate from an application you have already built.
+description: Prepare a Windows x64 or Linux x64 release candidate from an application you have already built.
 ---
 
 ## Prepare your first candidate
 
-Build your Windows x64 application first. Collect the files that the application
+Build your Windows x64 or Linux x64 application first. Collect the files that the application
 needs at runtime.
 
 [Getting started](/docs/guides/getting-started) shows how to install Bown and
@@ -25,5 +25,5 @@ See [Reference](/docs/reference) for command flags, configuration file fields
 and the ZIP archive format.
 
 `bown verify` checks the bytes in the ZIP archive against the inventory.
-It does not start the application. Test the extracted application in each
-Windows environment you plan to support.
+It does not start the application. Test a trusted application separately in
+each environment you plan to support.

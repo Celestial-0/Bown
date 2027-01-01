@@ -50,7 +50,6 @@ fn run() -> Result<(), String> {
         )
     })?;
 
-    // Keep the Win32 window and its owning process together in the adapter.
     let mut adapter = Command::new("pwsh.exe");
     adapter
         .args(["-NoProfile", "-NonInteractive", "-File"])

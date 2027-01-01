@@ -3,6 +3,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 setDefaultTimeout(30_000);
 
 const baseUrl = process.env.BOWN_DOCS_BASE_URL ?? "http://localhost:3421";
+const origin = new URL(baseUrl).origin;
 const { workspace } = Bun.TOML.parse(
   await Bun.file(new URL("../../workspace/Cargo.toml", import.meta.url)).text(),
 );
@@ -24,7 +25,7 @@ const sections = {
     "safety",
     "licenses",
   ],
-  project: ["status", "roadmap"],
+  project: ["status", "v0-0-3", "roadmap"],
   validation: [],
   research: [],
 };
@@ -42,7 +43,9 @@ function pageAt(path) {
     pageCache.set(
       path,
       (async () => {
-        const response = await fetch(`${baseUrl}${path}`);
+        const response = await fetch(`${baseUrl}${path}`, {
+          redirect: "manual",
+        });
         const page = {
           status: response.status,
           ids: new Set(),
@@ -50,11 +53,18 @@ function pageAt(path) {
           images: [],
           sidebar: [],
           intro: "",
+          badge: "",
+          details: "",
+          code: "",
+          artwork: null,
           description: "",
           canonical: null,
           socialImage: null,
         };
-        page.html = await new HTMLRewriter()
+        const append = (field) => (chunk) => {
+          page[field] += chunk.text;
+        };
+        const rewriter = new HTMLRewriter()
           .on("[id]", {
             element: (element) => page.ids.add(element.getAttribute("id")),
           })
@@ -76,9 +86,7 @@ function pageAt(path) {
               element: () => {
                 page.intro += " ";
               },
-              text: (chunk) => {
-                page.intro += chunk.text;
-              },
+              text: append("intro"),
             },
           )
           .on('meta[name="description"]', {
@@ -95,14 +103,51 @@ function pageAt(path) {
             element: (element) => {
               page.socialImage = element.getAttribute("content");
             },
-          })
-          .transform(response)
-          .text();
+          });
+        if (path === "/" || path === "/docs") {
+          rewriter.on("sup", { text: append("badge") });
+        }
+        if (path === "/" || path === "/docs/guides/getting-started") {
+          rewriter.on("pre", { text: append("code") });
+        }
+        if (path === "/") {
+          rewriter.on("dd code", { text: append("details") });
+          rewriter.on("a.bown-artwork", {
+            element: (element) => {
+              page.artwork = {
+                href: element.getAttribute("href"),
+                label: element.getAttribute("aria-label"),
+              };
+            },
+          });
+        }
+        page.html = await rewriter.transform(response).text();
         return page;
       })(),
     );
   }
   return pageCache.get(path);
+}
+
+async function fetchMarkdown(path, headers) {
+  const response = await fetch(`${baseUrl}${path}`, {
+    redirect: "manual",
+    headers,
+  });
+  return {
+    status: response.status,
+    headers: response.headers,
+    text: await response.text(),
+  };
+}
+
+// Direct and negotiated requests must exercise their own routes.
+const markdownCache = new Map();
+function markdownAt(path) {
+  if (!markdownCache.has(path)) {
+    markdownCache.set(path, fetchMarkdown(`${path}.md`));
+  }
+  return markdownCache.get(path);
 }
 
 test("the Markdown index includes every canonical article exactly once", async () => {
@@ -119,21 +164,7 @@ test("the Markdown index includes every canonical article exactly once", async (
 
 test("the home page and manual show the workspace version", async () => {
   for (const path of ["/", "/docs"]) {
-    let badge = "";
-    let details = "";
-    await new HTMLRewriter()
-      .on("sup", {
-        text: (chunk) => {
-          badge += chunk.text;
-        },
-      })
-      .on("dd code", {
-        text: (chunk) => {
-          details += chunk.text;
-        },
-      })
-      .transform(await fetch(`${baseUrl}${path}`))
-      .text();
+    const { badge, details } = await pageAt(path);
     expect(badge, path).toContain(bownVersion);
     if (path === "/") expect(details).toContain(bownVersion);
   }
@@ -142,7 +173,7 @@ test("the home page and manual show the workspace version", async () => {
 test("product pages and READMEs describe the toolkit and its supported platform", async () => {
   const description =
     "Bown is a command-line toolkit for GPUI developers. " +
-    `Bown ${bownVersion} supports Windows x64 only. ` +
+    `Bown ${bownVersion} supports Windows x64 and Linux x64 release inputs. ` +
     "It packages prebuilt applications into unsigned ZIP archives and verifies their contents offline.";
 
   function checkScope(copy, source) {
@@ -165,8 +196,7 @@ test("product pages and READMEs describe the toolkit and its supported platform"
     if (path === "/") {
       expect(metadata, "home page metadata").toBe(description);
     } else {
-      const markdown = await fetch(`${baseUrl}${path}.md`);
-      checkScope(await markdown.text(), `${path}.md`);
+      checkScope((await markdownAt(path)).text, `${path}.md`);
     }
   }
 });
@@ -187,7 +217,7 @@ test("installation guidance distinguishes crates.io from a checkout", async () =
   for (const path of ["/docs/guides/getting-started", "/docs/project/status"]) {
     const page = await pageAt(path);
     expect(page.links, path).toContain(registry);
-    const markdown = await (await fetch(`${baseUrl}${path}.md`)).text();
+    const { text: markdown } = await markdownAt(path);
     expect(markdown, path).toContain(command);
     expect(markdown, path).toContain(checkout);
     expect(markdown, path).toContain(checkoutVersion);
@@ -195,40 +225,73 @@ test("installation guidance distinguishes crates.io from a checkout", async () =
     expect(markdown, path).not.toContain("the pinned toolchain");
   }
   for (const path of ["/", "/docs/guides/getting-started"]) {
-    const response = await fetch(`${baseUrl}${path}`);
-    expect(response.status, path).toBe(200);
-    let code = "";
-    await new HTMLRewriter()
-      .on("pre", {
-        text: (chunk) => {
-          code += chunk.text;
-        },
-      })
-      .transform(response)
-      .text();
-    expect(code, path).toContain(command);
-    if (path === "/") {
-      const home = await fetch(`${baseUrl}/`);
-      expect(await home.text()).toContain("Install from crates.io");
-    }
+    const page = await pageAt(path);
+    expect(page.status, path).toBe(200);
+    expect(page.code, path).toContain(command);
+    if (path === "/") expect(page.html).toContain("Install from crates.io");
   }
 });
 
 test("the inventory example matches the version reported by Bown", async () => {
-  const response = await fetch(`${baseUrl}/docs/reference/package-format.md`);
-  expect(response.status).toBe(200);
-  const field = (await response.text())
+  const { status, text } = await markdownAt("/docs/reference/package-format");
+  expect(status).toBe(200);
+  const field = text
     .split("\n")
     .find((line) => line.includes("`producer.version`"));
   expect(field).toContain(`"${bownVersion}"`);
 });
 
-test("the Windows validation record identifies the tested 0.0.2 artifacts", async () => {
+test("the 0.0.3 upgrade guide connects the new checks to the reference", async () => {
+  const path = "/docs/project/v0-0-3";
+  for (const parent of ["/", "/docs", "/docs/project"]) {
+    expect((await pageAt(parent)).links, parent).toContain(path);
+  }
+  const changes = await pageAt(path);
+  for (const heading of [
+    "publisher-signature",
+    "layout-assertions",
+    "static-windows-imports",
+    "rust-verification-options",
+  ]) {
+    expect(changes.links).toContain(`/docs/reference/verify#${heading}`);
+  }
+  expect(changes.links).toContain("/docs/validation#bown-0-0-3");
+});
+
+test("the GPUI guide points to the standalone fixture workspace", async () => {
+  const path = "fixtures/windows-gpui-fixture";
+  const manifest = new URL(`../../${path}/Cargo.toml`, import.meta.url);
+  expect(Bun.TOML.parse(await Bun.file(manifest).text())).toHaveProperty(
+    "workspace",
+  );
+  const { text: markdown } = await markdownAt("/docs/guides/windows-gpui");
+  expect(markdown).toContain(path);
+  expect(markdown).not.toContain("examples/windows-gpui-fixture");
+});
+
+async function validationRecords() {
   const [page, markdown] = await Promise.all([
     pageAt("/docs/validation"),
-    fetch(`${baseUrl}/docs/validation.md`).then((response) => response.text()),
+    markdownAt("/docs/validation"),
   ]);
-  for (const record of [page.html, markdown]) {
+  return [page.html, markdown.text];
+}
+
+test("the 0.0.3 validation record identifies both candidates", async () => {
+  for (const record of await validationRecords()) {
+    expect(record).toContain("Bown 0.0.3");
+    expect(record).toContain("WSL2");
+    expect(record).toContain(
+      "2d4d88f18d4979129b787bbb7ebf21ee62855c8e2621b452d52bdee697cdd4bb",
+    );
+    expect(record).toContain(
+      "390aa54f90b515f13e9c0dc8268e89143029575423ec88fd6d85de38e27b8b30",
+    );
+  }
+});
+
+test("the Windows validation record identifies the tested 0.0.2 artifacts", async () => {
+  for (const record of await validationRecords()) {
     expect(record).toContain("Bown 0.0.2");
     expect(record).toContain(
       "494d8c71f1fce6f66b1954219615a9b619b1d4c1089177c3d3a49319bfc1f81a",
@@ -240,25 +303,31 @@ test("the Windows validation record identifies the tested 0.0.2 artifacts", asyn
 });
 
 test("the Data Lattice artwork is an accessible link to the starting guide", async () => {
-  const response = await fetch(`${baseUrl}/`);
-  expect(response.status).toBe(200);
-  let artwork = null;
-  await new HTMLRewriter()
-    .on("a.bown-artwork", {
-      element: (element) => {
-        artwork = {
-          href: element.getAttribute("href"),
-          label: element.getAttribute("aria-label"),
-        };
-      },
-    })
-    .transform(response)
-    .text();
+  const { status, artwork } = await pageAt("/");
+  expect(status).toBe(200);
   expect(artwork).toEqual({
     href: "/docs/guides/getting-started",
     label: "Open the Getting started guide",
   });
 });
+
+async function checkArticleLinks(path, links, { markdown = false } = {}) {
+  const source = markdown ? `Markdown ${path}` : path;
+  for (const href of links) {
+    const destination = new URL(href, `${baseUrl}${path}`);
+    const { pathname, hash } = destination;
+    if (destination.origin !== origin || !pathname.startsWith("/docs"))
+      continue;
+    const targetPath = markdown ? pathname.replace(/\.md$/, "") : pathname;
+    const context = `${source} links to ${href}`;
+    expect(canonicalPaths, context).toContain(targetPath);
+    if (hash) {
+      const target = await pageAt(targetPath);
+      const id = decodeURIComponent(hash.slice(1));
+      expect(target.ids.has(id), context).toBe(true);
+    }
+  }
+}
 
 test("canonical pages, section navigation and heading links resolve", async () => {
   const pages = await Promise.all(canonicalPaths.map(pageAt));
@@ -281,21 +350,7 @@ test("canonical pages, section navigation and heading links resolve", async () =
     }
     expect(navigation, `active page on ${path}`).toContain(path);
 
-    for (const href of page.links) {
-      const destination = new URL(href, `${baseUrl}${path}`);
-      if (destination.origin !== new URL(baseUrl).origin) continue;
-      if (!destination.pathname.startsWith("/docs")) continue;
-      expect(canonicalPaths, `${path} links to ${href}`).toContain(
-        destination.pathname,
-      );
-      if (destination.hash) {
-        const target = await pageAt(destination.pathname);
-        expect(
-          target.ids.has(decodeURIComponent(destination.hash.slice(1))),
-          `${path} links to ${href}`,
-        ).toBe(true);
-      }
-    }
+    await checkArticleLinks(path, page.links);
   }
 });
 
@@ -305,37 +360,26 @@ test("page Markdown, direct Markdown and negotiated Markdown agree", async () =>
   const full = await fullResponse.text();
   for (const path of canonicalPaths) {
     const [markdown, direct, negotiated] = await Promise.all([
-      fetch(`${baseUrl}${path}.md`),
-      fetch(`${baseUrl}/llms.mdx${path}.md`),
-      fetch(`${baseUrl}${path}`, { headers: { Accept: "text/markdown" } }),
+      markdownAt(path),
+      fetchMarkdown(`/llms.mdx${path}.md`),
+      fetchMarkdown(path, { Accept: "text/markdown" }),
     ]);
     for (const response of [markdown, direct, negotiated]) {
       expect(response.status, `Markdown ${path}`).toBe(200);
       expect(response.headers.get("content-type")).toContain("text/");
     }
-    const text = await markdown.text();
-    expect(await direct.text(), path).toBe(text);
-    expect(await negotiated.text(), path).toBe(text);
+    const { text } = markdown;
+    expect(direct.text, path).toBe(text);
+    expect(negotiated.text, path).toBe(text);
     expect(negotiated.headers.get("vary")).toContain("Accept");
     expect(full.includes(text.trim()), `full export includes ${path}`).toBe(
       true,
     );
-    for (const match of text.matchAll(/\[[^\]]*\]\(<?([^\s)>]+)>?\)/g)) {
-      const destination = new URL(match[1], `${baseUrl}${path}`);
-      if (destination.origin !== new URL(baseUrl).origin) continue;
-      if (!destination.pathname.startsWith("/docs")) continue;
-      const targetPath = destination.pathname.replace(/\.md$/, "");
-      expect(canonicalPaths, `Markdown ${path} links to ${match[1]}`).toContain(
-        targetPath,
-      );
-      if (destination.hash) {
-        const target = await pageAt(targetPath);
-        expect(
-          target.ids.has(decodeURIComponent(destination.hash.slice(1))),
-          `Markdown ${path} links to ${match[1]}`,
-        ).toBe(true);
-      }
-    }
+    const links = Array.from(
+      text.matchAll(/\[[^\]]*\]\(<?([^\s)>]+)>?\)/g),
+      (match) => match[1],
+    );
+    await checkArticleLinks(path, links, { markdown: true });
   }
   for (const path of [
     "/docs.txt",
@@ -357,7 +401,6 @@ test("rendered evidence and social images are available", async () => {
     for (const image of [...page.images, page.socialImage]) {
       // HTMLRewriter leaves entity escapes in attribute values.
       const url = new URL(image.replaceAll("&amp;", "&"), baseUrl);
-      // Exercise the configured image path on this running instance.
       urls.add(url.pathname + url.search);
     }
   }
@@ -375,20 +418,17 @@ test("search returns current pages and valid heading destinations", async () => 
     ["runtime files", "/docs/guides/runtime-files"],
     ["Current status", "/docs/project/status"],
     ["Windows x64", "/docs/project/status"],
+    ["Upgrade from 0.0.2", "/docs/project/v0-0-3"],
   ]) {
     const response = await fetch(
       `${baseUrl}/api/search?query=${encodeURIComponent(query)}`,
     );
     expect(response.status).toBe(200);
     const results = await response.json();
-    expect(
-      results.some(
-        (result) => new URL(result.url, baseUrl).pathname === expected,
-      ),
-      query,
-    ).toBe(true);
+    let found = false;
     for (const result of results) {
       const destination = new URL(result.url, baseUrl);
+      if (destination.pathname === expected) found = true;
       expect(canonicalPaths).toContain(destination.pathname);
       if (destination.hash) {
         const page = await pageAt(destination.pathname);
@@ -398,54 +438,42 @@ test("search returns current pages and valid heading destinations", async () => 
         ).toBe(true);
       }
     }
+    expect(found, query).toBe(true);
   }
 });
 
 test("section links have a separate keyboard disclosure control", async () => {
-  const response = await fetch(`${baseUrl}/docs/guides/getting-started`);
-  const html = await response.text();
-  expect(html.includes('aria-label="Toggle Guides"')).toBe(true);
-  expect(html.includes('href="/docs/guides"')).toBe(true);
+  const page = await pageAt("/docs/guides/getting-started");
+  expect(page.html).toContain('aria-label="Toggle Guides"');
+  expect(page.sidebar).toContain("/docs/guides");
 });
 
 test("the first-candidate journey reaches both focused task guides", async () => {
-  const overview = await fetch(`${baseUrl}/docs/guides`);
-  const html = await overview.text();
+  const overview = await pageAt("/docs/guides");
   for (const guide of ["runtime-files", "windows-gpui"]) {
     const path = `/docs/guides/${guide}`;
-    expect(html.includes(`href="${path}"`), `guide link ${path}`).toBe(true);
-    const page = await fetch(`${baseUrl}${path}`);
+    expect(overview.links, `guide link ${path}`).toContain(path);
+    const page = await pageAt(path);
     expect(page.status, path).toBe(200);
   }
 });
 
 test("project articles use their nested canonical routes", async () => {
-  const current = await fetch(`${baseUrl}/docs/project/status`);
-  expect(current.status).toBe(200);
-  expect(await current.text()).toContain("Current status");
-
-  const retired = await fetch(`${baseUrl}/docs/status`, { redirect: "manual" });
-  expect(retired.status).toBe(404);
+  for (const slug of ["status", "roadmap"]) {
+    const path = `/docs/project/${slug}`;
+    const page = await pageAt(path);
+    expect(page.status, path).toBe(200);
+    if (slug === "status") expect(page.html).toContain("Current status");
+    expect((await markdownAt(path)).status, `${path}.md`).toBe(200);
+  }
 });
 
 test("moved articles retire every flat HTML and Markdown route", async () => {
-  for (const [section, slug] of [
-    ["project", "status"],
-    ["project", "roadmap"],
-  ]) {
-    for (const suffix of ["", ".md"]) {
-      const current = await fetch(
-        `${baseUrl}/docs/${section}/${slug}${suffix}`,
-      );
-      expect(current.status, `${section}/${slug}${suffix}`).toBe(200);
-      const retired = await fetch(`${baseUrl}/docs/${slug}${suffix}`, {
-        redirect: "manual",
-      });
-      expect(retired.status, `${slug}${suffix}`).toBe(404);
-    }
-  }
-
   for (const retired of [
+    "status",
+    "status.md",
+    "roadmap",
+    "roadmap.md",
     "windows-native-workflow",
     "windows-gpui-fixture",
     "windows-runtime-assets",

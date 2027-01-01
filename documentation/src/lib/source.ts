@@ -13,13 +13,12 @@ const docs = defineDocs({
     },
   },
   meta: {
-    // Qualification evidence contains JSON data, not navigation metadata.
+    // Other JSON files contain qualification evidence.
     files: ["**/meta.json"],
     schema: metaSchema,
   },
 });
 
-// See https://fumadocs.dev/docs/headless/source-api for more info
 export const source = loader({
   baseUrl: docsRoute,
   source: docs.toFumadocsSource(),

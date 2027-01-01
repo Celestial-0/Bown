@@ -1,18 +1,18 @@
 ---
 title: Getting started
-description: Prepare an unsigned Windows x64 release candidate with Bown 0.0.2.
+description: Prepare and verify a Windows x64 or Linux x64 release candidate with Bown 0.0.3.
 ---
 
 ## Before you start
 
-Bown 0.0.2 supports Windows x64 only. Build your Windows x64 executable with
-your usual tools. Collect the files that the application needs at runtime.
+Build your Windows x64 or Linux x64 executable with your usual tools.
+Collect the files that the application needs at runtime.
 
-To install Bown with Cargo, you need Rust 1.96.0 or later and the Microsoft
-C++ build tools (MSVC) for Windows. Cargo builds the CLI for your computer.
+To install Bown with Cargo, you need Rust 1.96.0 or later. On Windows,
+install the Microsoft C++ build tools (MSVC). Cargo builds the CLI for your computer.
 This build excludes the GPUI example, which has its own lockfile.
 
-The CLI loads `VCRUNTIME140.dll` dynamically. You need a licensed copy of the
+The Windows CLI loads `VCRUNTIME140.dll` dynamically. It needs a licensed copy of the
 x64 Microsoft Visual C++ runtime. See [Licenses and notices](/docs/reference/licenses)
 for information about dependency notices.
 
@@ -23,7 +23,7 @@ Bown does not sign, install or publish the release candidate.
 ## 1. Install Bown
 
 To install the latest version from [crates.io](https://crates.io/crates/bown),
-run these commands in PowerShell.
+run these commands in your shell.
 
 ```powershell
 cargo install bown --locked
@@ -31,8 +31,8 @@ bown --help
 bown --version
 ```
 
-Check the output of `bown --version`. If you need `bown 0.0.2` and Cargo
-installed a different version, use a 0.0.2 checkout of the
+Check the output of `bown --version`. If you need `bown 0.0.3` and Cargo
+installed a different version, use a 0.0.3 checkout of the
 [Bown repository](https://github.com/Celestial-0/Bown). Run these commands
 from the repository root to build the CLI.
 
@@ -44,7 +44,7 @@ bown --version
 For an offline installation from crates.io, prepare your computer while it
 still has network access.
 
-1. Install the Rust and MSVC tools.
+1. Install the build tools for your computer.
 2. Cache the Bown crate and its locked dependencies.
 3. When offline, run `cargo install bown --locked --offline`.
 
@@ -53,14 +53,24 @@ network requests.
 
 ## 2. Create a release configuration
 
-The input directory and the parent directory of the configuration file must
-already exist. This example uses `project café` for both. It must contain the
-executable `release build/Demo café.exe`.
+Choose one of the commands below. The release target does not depend on the
+computer that runs Bown. Both examples use the existing input directory
+`project café`. Run the command from its parent directory. To prepare both
+targets, use a separate input directory and candidate directory for each.
 
-Run this command from the parent directory of `project café`.
+**Windows x64 (default).** Put the PE32+ executable at
+`project café/release build/Demo café.exe`.
 
 ```powershell
 bown init --config "project café/bown-release.toml" --name "Demo App" --app-version 1.2.3 --executable "release build/Demo café.exe" --destination "Demo App.exe"
+```
+
+**Linux x64.** Put the ELF64 executable at `project café/release build/demo`.
+Use the Linux target explicitly. This example puts the executable in `bin`
+in the ZIP archive.
+
+```sh
+bown init --config "project café/bown-release.toml" --name "Demo App" --app-version 1.2.3 --target x86_64-unknown-linux-gnu --executable "release build/demo" --destination bin/demo
 ```
 
 `bown init` creates `bown-release.toml`. It refuses to overwrite an existing
@@ -69,12 +79,23 @@ a new path.
 
 ## 3. Declare runtime files
 
-In the configuration file, list each required resource, DLL and notice.
+In the configuration file, list each required resource, library and notice.
 Add a mapping only if the source file exists.
 
 - Specify source paths relative to the directory that contains the configuration file.
 - Use `/` as the separator in source and destination paths.
 - Use only the permitted ASCII characters in destination paths.
+
+For example, suppose the Linux application reads `resources/marker.svg`
+relative to its executable. The example above puts the executable at
+`bin/demo`. If the file exists at `project café/release build/resources/marker.svg`,
+add this mapping to `bown-release.toml`:
+
+```toml
+[[files]]
+source = "release build/resources/marker.svg"
+destination = "bin/resources/marker.svg"
+```
 
 See [Include runtime files](/docs/guides/runtime-files) for a detailed mapping
 example. The [init reference](/docs/reference/init) explains each flag.
@@ -106,14 +127,37 @@ bown verify --inventory "candidate café/inventory.json"
 `bown verify` reads both files. It does not extract or run the application.
 If the check passes, the ZIP archive matches the supplied inventory.
 
-The inventory has no signature. Someone can replace both files with another
-matching pair that passes the check. The check cannot identify the publisher
-or tell you if the application is safe to run. See the
-[verify reference](/docs/reference/verify).
+Anyone who replaces both files can make them match. This check alone cannot
+identify the publisher. To require a publisher signature, use the
+[publisher options](/docs/reference/verify#publisher-signature). You can also
+[check runtime files](/docs/guides/runtime-files#check-runtime-requirements)
+against independent requirements. Neither check establishes safety.
+
+For the Linux example with the marker, save this independent requirement
+as `rules.toml` beside the `project café` directory. The rules use schema 1
+even when the Linux inventory uses schema 2.
+
+```toml
+schema_version = 1
+
+[[files]]
+path = "resources/marker.svg"
+min_size_bytes = 1
+```
+
+```sh
+bown verify --inventory "candidate café/inventory.json" --expect rules.toml
+```
+
+Bown resolves the rule from the directory of `bin/demo`. It requires a
+nonempty `bin/resources/marker.svg`. A file at `resources/marker.svg` in
+the root of the ZIP archive cannot satisfy this rule.
 
 ## 6. Test the packaged application separately [#6-test-the-packaged-app-separately]
 
 `bown verify` checks the ZIP archive. It does not test the application.
+Use only a trusted application for these tests. On Linux, some extraction
+tools discard execute permissions. Check the permissions after extraction.
 
 1. Use a standard archive tool to extract the ZIP archive outside the source checkout.
 2. Start the extracted application.

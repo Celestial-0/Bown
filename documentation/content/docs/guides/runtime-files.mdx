@@ -7,9 +7,9 @@ description: Specify where the application can find resources, DLLs and notices 
 
 Install Bown as shown in step 1 of [Getting started](/docs/guides/getting-started).
 Identify the paths that the application expects after extraction.
-Bown does not identify dependencies or license requirements.
+Bown does not add dependencies or determine license requirements.
 
-This example uses a separate input directory named `project`.
+This Windows example uses a separate input directory named `project`.
 Start with these files.
 
 ```text
@@ -95,9 +95,42 @@ executable destination is `Demo.exe`, the ZIP archive contains these paths.
 The [archive and inventory reference](/docs/reference/package-format) describes
 the file order, metadata and integrity records.
 
+## Check runtime requirements
+
+An omitted mapping leaves a file out of both the archive and the inventory.
+Use the application's requirements to write a separate `rules.toml` in the
+parent directory of `project`. This example requires a nonempty marker and
+a DLL beside the executable.
+
+```toml
+schema_version = 1
+
+[[files]]
+path = "resources/marker.svg"
+min_size_bytes = 1
+
+[[files]]
+path = "helper.dll"
+```
+
+Run the check from the directory that contains `rules.toml`.
+
+```powershell
+bown verify --inventory candidate-with-files/inventory.json --expect rules.toml --imports
+```
+
+If the executable moves to `bin/Demo.exe`, keep the same rules. They now
+require `bin/resources/marker.svg` and `bin/helper.dll`. A file at the old
+location cannot satisfy either rule. Update the destinations in the release
+configuration to match the application.
+
+The layout check fails if `helper.dll` is missing, even if the executable
+does not import it. The [import advisory](/docs/reference/verify#static-windows-imports)
+alone cannot enforce this requirement.
+
 ## 3. Check the extracted paths
 
-`bown verify` checks the recorded bytes. Test the application separately to
+`bown verify` checks the recorded bytes. Test a trusted application separately to
 check its file paths and other runtime requirements.
 
 1. Extract the ZIP archive into a new directory outside the checkout.

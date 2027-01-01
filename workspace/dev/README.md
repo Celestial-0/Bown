@@ -4,6 +4,9 @@ Use Windows x64 with the Microsoft C++ build tools (MSVC), Rust 1.96.0 or later
 and [just](https://just.systems/). Add an `sh`-compatible shell such as Git Bash
 to `PATH`. The examples use PowerShell 7.
 
+The publisher tests also need OpenSSH with `ssh-keygen -Y sign` support.
+They create temporary Ed25519 keys. Bown verifies signatures without OpenSSH.
+
 Run the commands from the repository root. To list all recipes, run `just`.
 The [justfile](../../justfile) calls Cargo directly.
 
@@ -68,13 +71,13 @@ upload. No recipe publishes a crate.
 
 ## Check a GPUI fixture
 
-Build the [Windows fixture](../../examples/windows-gpui-fixture/README.md)
+Build the [Windows fixture](../../fixtures/windows-gpui-fixture/README.md)
 separately. Use `$cli` and `$run` from the release check. Choose a new output
 directory for `just candidate`. This example uses `$run/fixture`.
 
 ```powershell
-$example = 'examples/windows-gpui-fixture'
-$fixture = "$example/target/x86_64-pc-windows-msvc/release/bown-gpui-fixture.exe"
+$fixtureDir = 'fixtures/windows-gpui-fixture'
+$fixture = "$fixtureDir/target/x86_64-pc-windows-msvc/release/bown-gpui-fixture.exe"
 just candidate $cli $fixture "$run/fixture"
 ```
 
@@ -91,7 +94,7 @@ files if they exist.
 
 ```powershell
 $review = New-Item -ItemType Directory -Path (Join-Path $env:TEMP (New-Guid).Guid)
-cargo metadata --manifest-path examples/windows-gpui-fixture/Cargo.toml --locked --offline --format-version 1 --filter-platform x86_64-pc-windows-msvc > "$review/metadata.json"
+cargo metadata --manifest-path fixtures/windows-gpui-fixture/Cargo.toml --locked --offline --format-version 1 --filter-platform x86_64-pc-windows-msvc > "$review/metadata.json"
 just notices "$review/metadata.json" "$review/notices.txt" "$review/ledger.json"
 ```
 

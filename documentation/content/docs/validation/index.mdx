@@ -1,7 +1,56 @@
 ---
 title: Validation records
-description: Bown 0.0.2 package checks and Windows x64 launch results for the GPUI fixture.
+description: Bown 0.0.3 package checks on Windows and Linux under WSL2, and the Bown 0.0.2 Windows GPUI launch test.
 ---
+
+## Bown 0.0.3 on Windows and Linux [#bown-0-0-3]
+
+On 31 December 2026, two local builds of Bown 0.0.3 produced identical ZIP
+archives and inventories for each target. Both builds used the Bown source
+and locked dependencies from `aaa9f0f682234e6083d1fe51e54fb1867c6de59d`.
+
+- Windows 11 x64 build 26300, Rust 1.101.0.
+- Ubuntu 26.04.1 LTS x86-64 under WSL2, kernel 6.18.58.1, Rust 1.99.1.
+
+### Files and results
+
+The Windows CLI created two configurations for `Demo App` version `1.2.3`.
+The Windows candidate contained a copy of `bown.exe` at `bin/App.exe`.
+The Linux candidate contained Ubuntu's `/usr/bin/true` at `bin/demo`.
+Both included `bin/resources/marker.dat` (the six ASCII bytes `marker`)
+and an empty `bin/empty.dat`.
+
+1. Both hosts packaged the same inputs for each target. The Windows ZIP
+   archive had 5,324,128 bytes. The Linux ZIP archive had 35,634 bytes.
+   An independent check with Python confirmed the file contents, ZIP creator
+   IDs and [Linux file modes](/docs/reference/package-format#zip-entries).
+2. Both CLIs verified both candidates. The [Rust example](/docs/reference/verify#rust-example)
+   passed on both hosts with default features disabled, with and without layout rules.
+3. OpenSSH signed each inventory with a temporary Ed25519 key. On both hosts,
+   the [combined command](/docs/reference/verify#combine-checks) authenticated
+   `release@example.org` under the test policy and checked two layout rules.
+   It reported 11 unique import names for Windows and an unavailable scan for Linux.
+4. Two separate checks failed as expected on each host. One revoked the signing
+   key. The other required `bin/resources/missing.dat`. Each command returned
+   exit code 2 with no output on stdout.
+
+These checks did not start the packaged applications. They did not cover
+macOS or a GPUI launch with Bown 0.0.3. Final native qualification is pending.
+
+### SHA-256 digests for 0.0.3
+
+These digests identify the local builds, the Linux input and the two test
+candidates. The directory labels distinguish the release targets.
+
+```text
+0ff5b54415937554faf6591d66f4c2682090cfacc9b850854ef4580a86aacf19  Windows/bown.exe
+83083e8c1d8a3ab16f2ffec897ac61dc4bee4696839be24454486c4088762f99  Linux/bown
+913a39cd38f353497086bcf317b12f91f93c23b51869cea763b8340b4f84cfd3  /usr/bin/true
+2d4d88f18d4979129b787bbb7ebf21ee62855c8e2621b452d52bdee697cdd4bb  Windows/candidate.zip
+a4ebae63d7e6786371752f4b45e4be76b786ab04e2ab5d376e917c12b4700461  Windows/inventory.json
+390aa54f90b515f13e9c0dc8268e89143029575423ec88fd6d85de38e27b8b30  Linux/candidate.zip
+c664b689a10d642b6a37e112aec4204079e79b90cb8e8a3422dbce3f7f08ae22  Linux/inventory.json
+```
 
 ## Bown 0.0.2 on Windows x64
 
@@ -52,6 +101,10 @@ d0fdf2c6c6e54bd64ded67f60fdf35f271bc79e91a226d61504ea34aa4743f89  bown-release.t
 
 ### Repeat the fixture checks
 
+Use a checkout of `v0.0.2` and the 0.0.2 CLI to repeat the historical test.
+The `candidate` script checks that the producer version matches the checkout.
+For a new test, use the [current GPUI guide](/docs/guides/windows-gpui).
+
 1. Open PowerShell in the repository root.
 2. Set `$cli` to the path of the Bown executable.
 3. Set `$fixture` to the path of the fixture executable.
@@ -71,7 +124,8 @@ d0fdf2c6c6e54bd64ded67f60fdf35f271bc79e91a226d61504ea34aa4743f89  bown-release.t
 
 ## What a result establishes
 
-These results apply only to the fixture and system in this record.
-An archive check cannot tell you who published the application or if it is
-safe to run. Test the application on each target system separately.
-See [Current status](/docs/project/status) for the supported target.
+Each result applies only to the files and systems in that record. An archive
+match alone cannot identify the publisher. A signature authenticates the
+inventory under the supplied policy. Neither check establishes that the
+application is safe to run. Test a trusted application on each target system
+separately. See [Current status](/docs/project/status) for the supported targets.

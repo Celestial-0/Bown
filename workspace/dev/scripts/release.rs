@@ -49,7 +49,7 @@ fn main() -> Result<()> {
         .arg(&install)
         .arg("--target-dir")
         .arg(output.join("install-target")))?;
-    let exe = install.join("bin/bown.exe");
+    let exe = install.join(format!("bin/bown{}", env::consts::EXE_SUFFIX));
     let reported = run_and_capture_stdout(Command::new(&exe).arg("--version"))?;
     ensure!(
         reported.trim() == format!("bown {version}"),

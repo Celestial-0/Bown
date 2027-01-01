@@ -12,8 +12,7 @@ use gpui::{
 
 const RESOURCE: &str = "runtime-marker.svg";
 
-// GPUI 0.2.2's Windows backend does not honor WindowOptions::focus. Keep this
-// read-only qualification window from activating while a person uses the desktop.
+// GPUI 0.2.2 ignores WindowOptions::focus on Windows.
 #[cfg(target_os = "windows")]
 mod no_activate {
     use std::ffi::c_void;
@@ -38,7 +37,7 @@ mod no_activate {
 
     impl Guard {
         pub fn install() -> Self {
-            // WH_CBT=5, restricted to this UI thread; no injection/global hook.
+            // WH_CBT (5), restricted to this UI thread.
             let hook = unsafe {
                 SetWindowsHookExW(5, callback, std::ptr::null_mut(), GetCurrentThreadId())
             };
@@ -111,8 +110,7 @@ fn run() -> Result<()> {
         bail!("this fixture qualifies only x86_64-pc-windows-msvc");
     }
 
-    // Load before opening a window: a missing sidecar is an observable failure.
-    // There is deliberately no checkout, current-directory or embedded fallback.
+    // A fallback would hide a missing resource in the packaged fixture.
     let path = resource_path()?;
     let marker = std::fs::read(&path)
         .with_context(|| format!("required external resource unavailable: {}", path.display()))?;
@@ -139,7 +137,6 @@ fn run() -> Result<()> {
                         title: Some("Bown GPUI release fixture".into()),
                         ..Default::default()
                     }),
-                    // Qualification automation must not steal desktop input.
                     focus: false,
                     ..Default::default()
                 },

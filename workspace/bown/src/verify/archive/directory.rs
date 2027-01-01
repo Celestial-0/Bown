@@ -2,22 +2,35 @@ use anyhow::{Context, ensure};
 use rawzip::extra_fields::ExtraFieldId;
 use rawzip::{ReaderAt, ZipArchive, ZipFileHeaderRecord};
 
-pub(super) fn verify_entry_disk<R: ReaderAt>(
+pub(super) fn verify_entry_header<R: ReaderAt>(
     archive: &ZipArchive<R>,
     record: &ZipFileHeaderRecord<'_>,
     record_end: u64,
+    required_unix_mode: Option<u16>,
 ) -> anyhow::Result<()> {
-    // rawzip resolves this field internally but exposes no entry-disk accessor.
-    // Read only the fixed header within the already measured physical record.
+    // rawzip exposes no accessor for the entry's disk number.
     let header = read_fixed::<46>(
         archive.get_ref(),
         record.central_directory_offset(),
         record_end,
     )?;
+    if let Some(expected) = required_unix_mode {
+        // A synthesized mode can hide a missing file type or a non-Unix creator.
+        let path = record.file_path();
+        let name = std::str::from_utf8(path.as_ref())?;
+        ensure!(
+            header[5] == 3,
+            "Linux ZIP entry requires a Unix creator: {name:?}"
+        );
+        let mode = u16::from_le_bytes([header[40], header[41]]);
+        ensure!(
+            mode == expected,
+            "invalid Linux ZIP mode for {name:?}: expected {expected:#o}"
+        );
+    }
     let classic_disk = u16::from_le_bytes(header[34..36].try_into()?);
     let disk = if classic_disk == u16::MAX {
-        // ZIP64 omits non-sentinel size/offset fields, so the disk override's
-        // position depends on the three raw inline values, not the resolved ones.
+        // Only fields with inline sentinels precede the disk number in ZIP64.
         let prefix_bytes = [24, 20, 42]
             .into_iter()
             .filter(|&field| header[field..field + 4] == u32::MAX.to_le_bytes())
@@ -77,8 +90,7 @@ pub(super) fn verify_directory_extent<R: ReaderAt>(
             );
         }
     }
-    // Completion is only corroboration after independently measuring records
-    // and framing metadata. It also detects ZIP64 chains hidden inside a trailer.
+    // The iterator can recognize a ZIP64 end record inside a trailer.
     ensure!(
         iterator_end == directory_end,
         "ZIP central-directory extent disagrees with the parsed end-record boundary"

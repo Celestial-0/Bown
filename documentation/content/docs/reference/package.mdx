@@ -23,7 +23,7 @@ Supply both flags. Neither flag has a default value. Bown has no overwrite optio
 
 ### `--config <FILE>`
 
-Specify the path to an existing version-1 TOML configuration file.
+Specify the path to an existing TOML configuration file (schema 1 for Windows or 2 for Linux).
 Use an absolute path or a path relative to the working directory.
 Bown resolves source paths from the directory that contains the configuration file.
 
@@ -37,8 +37,8 @@ The output directory must be outside the input directory. It cannot be the input
 
 ## Inputs
 
-The configuration file must specify a prebuilt Windows x64 PE32+ executable. The main executable cannot be a DLL.
-List each additional resource, DLL or notice in the configuration file.
+Specify a prebuilt Windows x64 PE32+ or Linux x64 ELF64 executable for the selected target.
+Bown checks the executable again during packaging. List each additional resource, library or notice in the configuration file.
 Bown copies each additional file byte for byte. It accepts empty files for these mappings.
 
 Bown does not build the application, find or repair dependencies, or determine which notices you need.
@@ -54,7 +54,8 @@ It also records the path, size and SHA-256 digest of each payload file.
 The inventory sets `artifact.signed` to `false`. It records the Bown version that `bown --version` shows.
 
 To reproduce the ZIP archive byte for byte, use the same Bown implementation and locked dependencies.
-Map the same file contents to exactly the same destinations in the ZIP archive.
+Use the same target. Map the same file contents to exactly the same destinations in the ZIP archive.
+For Linux, keep the same main executable path. It determines which entry has execute permissions.
 
 To reproduce `inventory.json` byte for byte, also select the same destination for the main executable.
 Keep the application name, application version, target and Bown producer version unchanged.
@@ -64,8 +65,8 @@ See [Deterministic output](/docs/reference/package-format#deterministic-output) 
 
 Bown copies the specified source files to a private staging directory in the parent directory of the output.
 It enforces the byte limits during the copy. It checks each size and digest again as it writes the ZIP archive.
-Bown moves the complete candidate directory to its final path in one atomic operation on the same Windows volume.
-The move fails if the destination already exists.
+Bown moves the complete candidate directory to its final path on the same filesystem.
+The move fails if the destination already exists or the system cannot prevent replacement.
 
 The staging directory can contain the payload copies and the ZIP archive at the same time.
 The maximum payload size is 4 GiB. At this limit, allow about 8 GiB of temporary disk space plus space for metadata.

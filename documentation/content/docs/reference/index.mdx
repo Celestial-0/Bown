@@ -7,13 +7,13 @@ description: Check command syntax, configuration file fields, output formats and
 
 - [bown init](/docs/reference/init) creates a configuration file from the application details you supply.
 - [bown package](/docs/reference/package) puts the specified files in a ZIP archive. It writes the ZIP archive and inventory to a new candidate directory.
-- [bown verify](/docs/reference/verify) checks the ZIP archive against the inventory. It does not extract or run any files.
+- [bown verify](/docs/reference/verify) checks the ZIP archive against the inventory. You can also require a publisher signature, check the layout and inspect static Windows imports.
 
 See [Getting started](/docs/guides/getting-started) for the full procedure.
 
 ## Shared definitions
 
-- [Release configuration](/docs/reference/configuration) defines the version-1 TOML fields, source paths, ZIP archive destinations and input limits.
+- [Release configuration](/docs/reference/configuration) defines the Windows and Linux TOML fields, source paths, ZIP archive destinations and input limits.
 - [Archive and inventory](/docs/reference/package-format) describes the ZIP archive layout, metadata and JSON integrity records. It explains when Bown produces identical bytes.
 - [Filesystem and failure handling](/docs/reference/safety) explains how Bown protects inputs, prevents overwrites and removes temporary files. It also explains what you can lose if the power fails.
 - [Licenses](/docs/reference/licenses) identifies the license for the Bown source code and the notices to check before distribution.

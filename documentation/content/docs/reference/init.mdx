@@ -46,7 +46,10 @@ See the [configuration reference](/docs/reference/configuration#source-paths) fo
 
 ### `--target <TARGET>`
 
-The default is `x86_64-pc-windows-msvc`. Bown supports only this target.
+The default is `x86_64-pc-windows-msvc` (Windows x64, schema 1).
+For Linux x64, specify `--target x86_64-unknown-linux-gnu` (schema 2).
+Bown does not select a target from the host or filename. See the
+[two examples](/docs/guides/getting-started#2-create-a-release-configuration).
 
 ### `--destination <PATH>`
 
@@ -96,7 +99,8 @@ Follow [Include runtime files](/docs/guides/runtime-files) before you prepare a 
 ## Validation and existing files
 
 Before it writes the configuration file, Bown checks the application name, version, target and paths.
-The executable must be a regular file of at most 2 GiB. Bown checks its Windows x64 PE32+ structure.
+The executable must be a regular file of at most 2 GiB. Bown checks its
+[PE32+ or ELF64 structure](/docs/reference/configuration#application-and-target).
 Bown rejects symbolic links and Windows reparse points in the paths.
 
 Bown rejects an existing configuration file path. This includes empty or malformed files, directories and reparse points.

@@ -1,5 +1,5 @@
 use anyhow::Context;
-use bown::{InitReceipt, IntegrityReport, PackageReceipt};
+use bown::{InitReceipt, IntegrityReport, PackageReceipt, VerificationReport};
 use std::io::{self, Write};
 use std::process::ExitCode;
 
@@ -8,7 +8,7 @@ pub(crate) fn exit_status(result: anyhow::Result<()>) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             let mut diagnostics = io::stderr().lock();
-            // Diagnostic delivery cannot replace a controlled failure or recurse.
+            // Preserve the exit code even if stderr is closed.
             let _ = writeln!(diagnostics, "error: {error:#}").and_then(|()| diagnostics.flush());
             ExitCode::from(2)
         }
@@ -16,7 +16,6 @@ pub(crate) fn exit_status(result: anyhow::Result<()>) -> ExitCode {
 }
 
 pub(crate) fn arguments(error: &clap::Error) -> ExitCode {
-    // Preserve Clap's stream selection, automatic styling and console handling.
     let delivered = error
         .print()
         .and_then(|()| {
@@ -98,14 +97,89 @@ fn render_packaged(receipt: &PackageReceipt, output: &mut impl Write) -> anyhow:
     })
 }
 
-pub(crate) fn verified(report: &IntegrityReport) -> anyhow::Result<()> {
-    render_verified(report, &mut io::stdout().lock())
+pub(crate) fn verified_with_options(report: &VerificationReport) -> anyhow::Result<()> {
+    if let Some(imports) = &report.imports {
+        render_imports(imports, &mut io::stderr().lock())
+            .context("cannot write the import advisory")?;
+    }
+    render_verified(
+        &report.integrity,
+        report
+            .publisher
+            .as_ref()
+            .map(|publisher| publisher.principal.as_str()),
+        report.layout.as_ref().map(|layout| layout.files_checked),
+        &mut io::stdout().lock(),
+    )
 }
 
-fn render_verified(report: &IntegrityReport, output: &mut impl Write) -> anyhow::Result<()> {
+fn render_imports(report: &bown::ImportReport, output: &mut impl Write) -> io::Result<()> {
+    use bown::{ImportLocation, ImportReport};
+    const DISPLAY_LIMIT: usize = 16;
+    match report {
+        ImportReport::Absent => writeln!(output, "No static import directory.")?,
+        ImportReport::Complete(items) => {
+            writeln!(
+                output,
+                "Static imports: {} unique names. Windows can supply system DLLs.",
+                items.len()
+            )?;
+            for item in items.iter().take(DISPLAY_LIMIT) {
+                let (prefix, message) = match item.location {
+                    ImportLocation::BesideExecutable => ("", "beside the executable"),
+                    ImportLocation::Elsewhere => ("warning: ", "elsewhere in the archive"),
+                    ImportLocation::Missing => ("warning: ", "missing from the archive"),
+                    ImportLocation::ApiSet => ("", "API set contract"),
+                    _ => ("", "unknown location"),
+                };
+                writeln!(output, "{prefix}{}: {message}", item.name)?;
+            }
+            if items.len() > DISPLAY_LIMIT {
+                let omitted = &items[DISPLAY_LIMIT..];
+                let mut missing = 0;
+                let mut elsewhere = 0;
+                for item in omitted {
+                    match item.location {
+                        ImportLocation::Missing => missing += 1,
+                        ImportLocation::Elsewhere => elsewhere += 1,
+                        _ => {}
+                    }
+                }
+                writeln!(output, "{} additional import names omitted.", omitted.len())?;
+                if missing + elsewhere > 0 {
+                    writeln!(
+                        output,
+                        "warning: {missing} missing, {elsewhere} elsewhere in the archive among omitted imports."
+                    )?;
+                }
+            }
+        }
+        ImportReport::Incomplete => writeln!(
+            output,
+            "warning: static import scan incomplete (malformed or unsupported PE image)"
+        )?,
+        _ => writeln!(output, "Static import scan unavailable for this target.")?,
+    }
+    output.flush()
+}
+
+fn render_verified(
+    report: &IntegrityReport,
+    principal: Option<&str>,
+    files_checked: Option<usize>,
+    output: &mut impl Write,
+) -> anyhow::Result<()> {
+    let layout = files_checked.map_or_else(String::new, |count| {
+        let suffix = if count == 1 { "" } else { "s" };
+        format!(" Checked {count} independent layout assertion{suffix}.")
+    });
+    let publisher = match principal {
+        Some(name) => format!("Authenticated publisher {name} under the supplied policy;"),
+        None => "This does not establish who published it;".to_owned(),
+    };
     writeln!(
         output,
-        "Verification succeeded: recorded integrity matches the supplied inventory for {}. This does not establish who published it; this check does not establish runtime portability, installability, or safety to execute.",
+        "Verification succeeded: recorded integrity matches the supplied inventory for {}.{layout} {publisher} this check does not establish runtime portability, installability, or safety to execute.",
         report.archive_filename
     )
     .and_then(|()| output.flush())
@@ -122,6 +196,13 @@ mod tests {
     use super::*;
     use std::fs;
     use std::io::{self, Write};
+
+    fn write_test_input(path: &std::path::Path) {
+        #[cfg(windows)]
+        fs::copy(std::env::current_exe().unwrap(), path).unwrap();
+        #[cfg(not(windows))]
+        fs::write(path, crate::test_pe::executable()).unwrap();
+    }
 
     struct ClosedOutput;
 
@@ -188,11 +269,7 @@ mod tests {
     #[test]
     fn initialization_presentation_failures_preserve_committed_configuration() {
         let area = tempfile::tempdir().unwrap();
-        fs::copy(
-            std::env::current_exe().unwrap(),
-            area.path().join("app.exe"),
-        )
-        .unwrap();
+        write_test_input(&area.path().join("app.exe"));
         let mut receipt = bown::initialize(bown::InitOptions {
             config_path: area.path().join("release.toml"),
             name: "Committed app".into(),
@@ -209,8 +286,6 @@ mod tests {
         let mut stderr = Vec::new();
         render_initialized(&receipt, &mut stdout, &mut stderr).unwrap();
         assert!(stderr.is_empty());
-        // Native warning production is covered by the real held-wrapper test in
-        // the library. Here the receipt is the CLI's presentation boundary.
         receipt.cleanup_warning = Some(bown::CleanupFailure {
             action: "remove staging directory",
             path: area.path().join(".bown-stage-held"),
@@ -265,7 +340,7 @@ mod tests {
         let area = tempfile::tempdir().unwrap();
         let input = area.path().join("input");
         fs::create_dir(&input).unwrap();
-        fs::copy(std::env::current_exe().unwrap(), input.join("Input.exe")).unwrap();
+        write_test_input(&input.join("Input.exe"));
         let config = input.join("release.toml");
         bown::initialize(bown::InitOptions {
             config_path: config.clone(),
@@ -276,7 +351,6 @@ mod tests {
             target: "x86_64-pc-windows-msvc".into(),
         })
         .unwrap();
-        // Give the caller and the receipt different spellings of the same path.
         let output = area.path().join(".").join("candidate");
         let receipt = bown::package(&config, &output).unwrap();
         let archive = fs::read(&receipt.archive_path).unwrap();
@@ -310,14 +384,14 @@ mod tests {
             payload_count: 1,
         };
         let mut stdout = Vec::new();
-        render_verified(&report, &mut stdout).unwrap();
+        render_verified(&report, None, None, &mut stdout).unwrap();
         assert_eq!(
             String::from_utf8(stdout).unwrap(),
             "Verification succeeded: recorded integrity matches the supplied inventory for candidate.zip. This does not establish who published it; this check does not establish runtime portability, installability, or safety to execute.\n"
         );
         for result in [
-            render_verified(&report, &mut ClosedOutput),
-            render_verified(&report, &mut FlushFailure),
+            render_verified(&report, None, None, &mut ClosedOutput),
+            render_verified(&report, None, Some(2), &mut FlushFailure),
         ] {
             let error = result.unwrap_err();
             assert_eq!(

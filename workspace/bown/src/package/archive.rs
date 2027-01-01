@@ -1,37 +1,33 @@
-use crate::contract::Payload;
+use crate::contract::{Payload, Target, ZipDefaults};
 use crate::stream::copy_measured;
 use anyhow::{Context, ensure};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, DateTime, ZipWriter};
+use zip::{CompressionMethod, DateTime, System, ZipWriter};
 
 pub(super) struct CandidateArchive<W: Write + Seek> {
     archive: ZipWriter<ArchiveOutput<W>>,
+    target: Target,
 }
 
-// A failed ZIP backpatch may leave the writer before its payload. zip's Drop retries
-// finalization and otherwise can panic calculating that payload's length. Once a
-// real output operation fails, prevent retries from using its now-unknown position.
-// The first error is returned intact; the underlying resource is still dropped.
+// ZipWriter retries finalization on drop. After a failed backpatch its cursor
+// can sit before the payload, causing the length calculation to panic.
 struct ArchiveOutput<W> {
     inner: W,
     failed: bool,
 }
 
 impl<W> ArchiveOutput<W> {
-    fn available(&self) -> io::Result<()> {
+    fn guarded<T>(&mut self, operation: impl FnOnce(&mut W) -> io::Result<T>) -> io::Result<T> {
         if self.failed {
             return Err(io::Error::new(
                 io::ErrorKind::BrokenPipe,
                 "archive output is unusable after an earlier I/O failure",
             ));
         }
-        Ok(())
-    }
-
-    fn record<T>(&mut self, result: io::Result<T>) -> io::Result<T> {
+        let result = operation(&mut self.inner);
         if let Err(error) = &result {
-            self.failed |= error.kind() != io::ErrorKind::Interrupted;
+            self.failed = error.kind() != io::ErrorKind::Interrupted;
         }
         result
     }
@@ -39,39 +35,37 @@ impl<W> ArchiveOutput<W> {
 
 impl<W: Write> Write for ArchiveOutput<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.available()?;
-        let result = self.inner.write(bytes).and_then(|count| {
+        self.guarded(|inner| {
+            let count = inner.write(bytes)?;
             if count == 0 && !bytes.is_empty() {
                 return Err(io::Error::from(io::ErrorKind::WriteZero));
             }
             Ok(count)
-        });
-        self.record(result)
+        })
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.available()?;
-        let result = self.inner.flush();
-        self.record(result)
+        self.guarded(Write::flush)
     }
 }
 
 impl<W: Seek> Seek for ArchiveOutput<W> {
     fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
-        self.available()?;
-        let result = loop {
-            match self.inner.seek(position) {
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                result => break result,
+        self.guarded(|inner| {
+            loop {
+                match inner.seek(position) {
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    result => break result,
+                }
             }
-        };
-        self.record(result)
+        })
     }
 }
 
 impl<W: Write + Seek> CandidateArchive<W> {
-    pub(super) fn new(output: W) -> Self {
+    pub(super) fn new(output: W, target: Target) -> Self {
         Self {
+            target,
             archive: ZipWriter::new(ArchiveOutput {
                 inner: output,
                 failed: false,
@@ -79,13 +73,23 @@ impl<W: Write + Seek> CandidateArchive<W> {
         }
     }
 
-    pub(super) fn add(&mut self, input: impl Read, expected: &Payload) -> anyhow::Result<()> {
+    pub(super) fn add(
+        &mut self,
+        input: impl Read,
+        expected: &Payload,
+        executable: bool,
+    ) -> anyhow::Result<()> {
         let timestamp = DateTime::from_date_and_time(1980, 1, 1, 0, 0, 0)
             .map_err(|error| anyhow::anyhow!("cannot construct fixed ZIP timestamp: {error}"))?;
+        let (system, permissions) = match self.target.zip_defaults(executable) {
+            ZipDefaults::Dos { permissions } => (System::Dos, permissions),
+            ZipDefaults::Unix { permissions } => (System::Unix, permissions),
+        };
         let options = SimpleFileOptions::default()
             .compression_method(CompressionMethod::Stored)
             .last_modified_time(timestamp)
-            .unix_permissions(0o644);
+            .system(system)
+            .unix_permissions(u32::from(permissions));
         self.archive.start_file(expected.path().as_str(), options)?;
         let measured = copy_measured(input, &mut self.archive, expected.size_bytes())
             .with_context(|| {
@@ -122,11 +126,34 @@ mod tests {
     }
 
     #[test]
+    fn zero_write_prevents_later_backpatches() {
+        let mut bytes = [0];
+        let mut output = ArchiveOutput {
+            inner: Cursor::new(bytes.as_mut_slice()),
+            failed: false,
+        };
+        output.write_all(b"a").unwrap();
+        assert_eq!(
+            output.write(b"b").unwrap_err().kind(),
+            io::ErrorKind::WriteZero
+        );
+        assert_eq!(
+            output.rewind().unwrap_err().kind(),
+            io::ErrorKind::BrokenPipe
+        );
+        assert_eq!(
+            output.flush().unwrap_err().kind(),
+            io::ErrorKind::BrokenPipe
+        );
+        assert_eq!(output.inner.position(), 1);
+    }
+
+    #[test]
     fn assembly_rechecks_staged_digest_truncation_and_growth_with_a_bound() {
         for changed in [&b"ab"[..], &b"axc"[..], &b"abcd unread tail"[..]] {
-            let mut archive = CandidateArchive::new(Cursor::new(Vec::new()));
+            let mut archive = CandidateArchive::new(Cursor::new(Vec::new()), Target::WindowsX64);
             let mut input = Cursor::new(changed);
-            let error = archive.add(&mut input, &expected()).unwrap_err();
+            let error = archive.add(&mut input, &expected(), false).unwrap_err();
             assert!(format!("{error:#}").contains("staged input"));
             assert!(input.position() <= 4);
         }
@@ -153,7 +180,7 @@ mod tests {
 
     #[test]
     fn assembly_streams_short_interrupted_reads_and_preserves_read_failure() {
-        let mut archive = CandidateArchive::new(Cursor::new(Vec::new()));
+        let mut archive = CandidateArchive::new(Cursor::new(Vec::new()), Target::WindowsX64);
         archive
             .add(
                 InterruptedShortInput {
@@ -162,6 +189,7 @@ mod tests {
                     fail_after_prefix: false,
                 },
                 &expected(),
+                false,
             )
             .unwrap();
         let bytes = archive.finish().unwrap().into_inner();
@@ -186,7 +214,7 @@ mod tests {
         entry.read_to_end(&mut payload).unwrap();
         assert_eq!(payload, b"abc");
 
-        let mut archive = CandidateArchive::new(Cursor::new(Vec::new()));
+        let mut archive = CandidateArchive::new(Cursor::new(Vec::new()), Target::WindowsX64);
         let error = archive
             .add(
                 InterruptedShortInput {
@@ -195,6 +223,7 @@ mod tests {
                     fail_after_prefix: true,
                 },
                 &expected(),
+                false,
             )
             .unwrap_err();
         assert_eq!(
@@ -249,9 +278,9 @@ mod tests {
                     fail_write: fail_write.clone(),
                     fail_seek: fail_seek.clone(),
                 };
-                let mut archive = CandidateArchive::new(output);
+                let mut archive = CandidateArchive::new(output, Target::WindowsX64);
                 if at_finish {
-                    archive.add(&b"abc"[..], &expected()).unwrap();
+                    archive.add(&b"abc"[..], &expected(), false).unwrap();
                 }
                 if code == 112 {
                     fail_write.set(true);
@@ -261,7 +290,7 @@ mod tests {
                 let error = if at_finish {
                     archive.finish().err().expect("failed finalization")
                 } else {
-                    archive.add(&b"abc"[..], &expected()).unwrap_err()
+                    archive.add(&b"abc"[..], &expected(), false).unwrap_err()
                 };
                 assert_io_cause(error, code);
             }

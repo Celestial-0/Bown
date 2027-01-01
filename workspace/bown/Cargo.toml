@@ -6,7 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 description = """
 Bown is a command-line toolkit for GPUI developers.\n\n\
-Bown 0.0.2 supports Windows x64 only. It packages prebuilt applications into \
+Bown 0.0.3 supports Windows x64 and Linux x64 release inputs. It packages \
+prebuilt applications into \
 unsigned ZIP archives and verifies their contents offline."""
 readme = "README.md"
 documentation = "https://docs.rs/bown"
@@ -29,8 +30,15 @@ serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.145"
 semver = "=1.0.27"
 sha2 = "=0.10.9"
+ssh-key = { version = "=0.7.1", default-features = false, features = ["std", "ed25519"] }
+time = "=0.3.55"
 toml = "=0.9.8"
 tempfile = "=3.27.0"
 rawzip = "=0.5.3"
 zip = { version = "=8.6.0", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "=1.1.6", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem"] }

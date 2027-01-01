@@ -8,13 +8,13 @@
 
 # Bown is a command-line toolkit for GPUI developers.
 
-Bown 0.0.2 supports Windows x64 only. It packages prebuilt applications into
-unsigned ZIP archives and verifies their contents offline.
+Bown 0.0.3 supports Windows x64 and Linux x64 release inputs. It packages
+prebuilt applications into unsigned ZIP archives and verifies their contents offline.
 
 ## Install Bown
 
-To build Bown, install Rust 1.96.0 or later and the Microsoft C++ build tools
-(MSVC). To run Bown, install the x64 Microsoft Visual C++ runtime.
+To build Bown, install Rust 1.96.0 or later. On Windows, install the Microsoft
+C++ build tools (MSVC). The Windows CLI needs the x64 Microsoft Visual C++ runtime.
 
 The [bown crate on crates.io](https://crates.io/crates/bown) contains the
 command-line interface (CLI) and the Rust library. Install the latest
@@ -26,7 +26,7 @@ bown --version
 ```
 
 To install the CLI from this checkout, run `cargo install --path workspace/bown --locked`
-from the repository root. For this build, `bown --version` shows `bown 0.0.2`.
+from the repository root. For this build, `bown --version` shows `bown 0.0.3`.
 
 <a name="package-your-app"></a>
 
@@ -56,11 +56,32 @@ directory. Run the commands from the parent directory of `project`.
    bown verify --inventory candidate/inventory.json
    ```
 
+The default target is `x86_64-pc-windows-msvc`. To prepare Linux x64, pass
+`--target x86_64-unknown-linux-gnu` to `bown init`. The Linux executable must
+be ELF64 for x86-64.
+
 The `candidate` directory contains the unsigned ZIP archive (`candidate.zip`)
 and its inventory (`inventory.json`). The inventory lists the files in the
 archive. `bown verify` checks the archive without running the application.
-The check cannot identify the publisher or show that the application is safe
-to run. Test the extracted application separately.
+A byte match alone cannot identify the publisher. Anyone who replaces both
+files can make them match.
+
+## Review a candidate offline
+
+For a publisher check, get the expected principal and public keys from a
+trusted source outside the candidate. Get the detached OpenSSH signature
+for the exact inventory bytes. For example:
+
+```sh
+bown verify --inventory candidate/inventory.json --signature inventory.json.sig --allowed-signers policy/allowed_signers --principal release@example.org --revoked-keys policy/revoked_keys
+```
+
+Use `--expect policy/rules.toml` to require runtime files at paths relative
+to the executable in the ZIP archive. Use `--imports` for advice about static
+Windows DLL imports. The scan is unavailable for Linux candidates. See the
+[verification reference](documentation/content/docs/reference/verify.mdx)
+for the file formats and limits. These checks cannot show that an application
+is safe to run. Test a trusted application separately on the target system.
 
 Use separate tools to build, sign, install and publish the application.
 

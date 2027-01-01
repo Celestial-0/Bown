@@ -57,14 +57,12 @@ $start.FileName = $Executable
 $start.WorkingDirectory = $WorkingDirectory
 $start.UseShellExecute = $false
 $start.CreateNoWindow = $true
-# STARTF_USESHOWWINDOW suppresses the backend's initial activating ShowWindow.
-# The exact owned window is then shown with SW_SHOWNOACTIVATE below.
+# Start hidden to prevent GPUI's first ShowWindow from taking focus.
 $start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
 $start.RedirectStandardOutput = $true
 $start.RedirectStandardError = $true
 $start.StandardOutputEncoding = [Text.Encoding]::UTF8
 $start.StandardErrorEncoding = [Text.Encoding]::UTF8
-# No Cargo, Visual Studio, SDK or checkout entries in the child PATH.
 $start.Environment['PATH'] = "$env:SystemRoot\System32;$env:SystemRoot"
 foreach ($name in @($start.Environment.Keys)) {
     if ($name -match '^(CARGO|RUST|GPUI|VSINSTALLDIR|VCINSTALLDIR|VSCMD|WindowsSdk|INCLUDE$|LIB$|LIBPATH$)') {
@@ -132,7 +130,6 @@ try {
     }
 } finally {
     if (-not $process.HasExited) {
-        # Only the process started by this invocation is eligible for cleanup.
         $process.Kill()
         $process.WaitForExit()
     }

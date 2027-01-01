@@ -1,13 +1,13 @@
 ---
 title: Release configuration
-description: Fields, file mappings, path rules and input limits for a version 1 TOML configuration file.
+description: Fields, file mappings, path rules and input limits for Windows and Linux release configurations.
 ---
 
 ## Configuration file
 
 Bown reads a TOML configuration file. It rejects unknown fields and unsupported schema versions. Use [bown init](/docs/reference/init) to create the initial configuration file.
 
-Set `schema_version = 1`. Specify `target`, `application.name`, `application.version`, `executable.source` and `executable.destination`.
+Specify `schema_version` and `target` together. Both schemas require `application.name`, `application.version`, `executable.source` and `executable.destination`.
 
 Only `files` is optional. Each `[[files]]` block requires `source` and `destination`. Bown does not supply default source paths or destinations.
 
@@ -42,7 +42,52 @@ destination = "LICENSE-MIT"
 
 Set `application.version` to a SemVer string of 128 bytes or less. The application version is independent of the Bown CLI version.
 
-Set `target` to `x86_64-pc-windows-msvc`. Supply a Windows x64 PE32+ executable. Bown checks the headers and the bounds of the section table in the file. It rejects a DLL as the main executable even if the target is correct.
+Use one of these pairs. The same pair must appear in the inventory.
+
+- Windows x64: `schema_version = 1` and `target = "x86_64-pc-windows-msvc"`. Supply a PE32+ executable. Bown checks the headers and section table bounds. It rejects a DLL as the main executable.
+- Linux x64: `schema_version = 2` and `target = "x86_64-unknown-linux-gnu"`. Supply a little-endian x86-64 ELF64 executable. The filename needs no extension.
+
+For example, this Linux configuration puts the executable in `bin`.
+
+```toml
+schema_version = 2
+target = "x86_64-unknown-linux-gnu"
+
+[application]
+name = "Demo App"
+version = "1.2.3"
+
+[executable]
+source = "release build/demo"
+destination = "bin/demo"
+```
+
+`bown init` checks the executable. `bown package` checks the copy that it
+will put in the archive. `bown verify` reads the target from the inventory.
+It does not repeat these input checks.
+
+### Linux executable checks
+
+The ELF header must specify the System V or GNU operating system ABI.
+Bown accepts `ET_EXEC` or a position-independent executable (`ET_DYN` with
+`DF_1_PIE`). It rejects unmarked `ET_DYN` files, including some older
+executables. If Bown rejects your executable, check these limits:
+
+- The program header table must contain at least one 56-byte entry. The
+  table cannot exceed 65,536 bytes. The entry point must be nonzero and
+  refer to file data in an executable load segment.
+- If the file specifies an interpreter, its path must contain 2 to 4,096
+  bytes, including the final NUL byte. Bown rejects multiple interpreters.
+- For `ET_DYN`, the dynamic table must fit in a load segment. It must contain
+  the PIE marker and a `DT_NULL` terminator within 65,536 bytes.
+- The section table can be absent. If present, it must include an executable
+  section that matches the entry point and load segment. Each nonzero section
+  name index must be within the section name string table. Bown rejects
+  extended section numbering.
+
+Bown does not open the interpreter or check installed libraries. The checks
+cannot prove compatibility with the GNU application binary interface (ABI)
+or show that the application will run.
 
 ## File mappings
 

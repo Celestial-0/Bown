@@ -1,7 +1,5 @@
-//! Capture declared release inputs and assemble the complete unsigned candidate.
-
 mod archive;
-#[cfg(all(test, windows))]
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
 mod tests;
 
 use crate::contract::{
@@ -12,8 +10,7 @@ use crate::native::{
     CheckedFile, CheckedTarget, Stage, StageEntry, absolute_from_current_dir,
     ensure_regular_file_without_reparse, overlaps, reject_reparse_path_components, resolve_input,
 };
-use crate::pe::validate_x64_pe;
-use crate::stream::{Measurement, capture_payload, hash_reader};
+use crate::stream::{Measurement, capture_payload, hash_reader, read_document};
 use crate::{ARCHIVE_FILE, MAX_ARCHIVE_BYTES};
 use anyhow::{Context, ensure};
 use std::fs;
@@ -28,7 +25,7 @@ pub struct PackageReceipt {
     pub application_name: String,
     /// Application SemVer version recorded in the inventory.
     pub application_version: String,
-    /// Release target, `x86_64-pc-windows-msvc`.
+    /// Release target from the validated configuration.
     pub target: &'static str,
     /// Absolute path to the unsigned release archive, `candidate.zip`.
     pub archive_path: PathBuf,
@@ -41,24 +38,30 @@ struct StagedPayload {
     inventory: Payload,
 }
 
-/// Its private constructor is the successful end of capture_and_assemble below.
-/// Native finalization consumes this proof of completion and the same owned resources.
-pub(crate) struct PreparedOutput {
+/// Created after capture and assembly close all writers and protected readers.
+struct PreparedOutput {
     stage: Stage,
     target: CheckedTarget,
     receipt: PackageReceipt,
 }
 
 impl PreparedOutput {
-    pub(crate) fn into_parts(self) -> (Stage, CheckedTarget, PackageReceipt) {
-        (self.stage, self.target, self.receipt)
+    fn commit(self) -> anyhow::Result<PackageReceipt> {
+        self.stage.move_directory(self.target)?;
+        Ok(self.receipt)
+    }
+
+    #[cfg(test)]
+    fn commit_with(self, hook: impl FnOnce(&Path)) -> anyhow::Result<PackageReceipt> {
+        self.stage.before_move(hook);
+        self.commit()
     }
 }
 
-/// Package a prebuilt Windows x64 PE32+ executable and its declared files.
+/// Package a prebuilt x86-64 PE32+ or ELF64 executable and its declared files.
 ///
 /// For each argument, use an absolute path or a path relative to the working
-/// directory. Set `config_path` to the path of a version-1 TOML configuration
+/// directory. Set `config_path` to the path of a TOML configuration
 /// file, such as the file that [`crate::initialize`] creates. The maximum
 /// configuration file size is 1 MiB.
 ///
@@ -92,43 +95,40 @@ pub fn package(config_path: &Path, output_path: &Path) -> anyhow::Result<Package
     prepare(config_path, output_path)?.commit()
 }
 
+fn read_config_text(input: impl Read) -> anyhow::Result<String> {
+    read_document(input, CONFIG_MAX_BYTES, String::new(), Read::read_to_string)?
+        .context("configuration exceeds 1 MiB")
+}
+
 fn prepare(config_path: &Path, output_path: &Path) -> anyhow::Result<PreparedOutput> {
     let absolute_config = absolute_from_current_dir(config_path)?;
     reject_reparse_path_components(&absolute_config).context("invalid configuration path")?;
     ensure_regular_file_without_reparse(&absolute_config).context("invalid configuration file")?;
-    let config_file = absolute_config;
-    let config_path = fs::canonicalize(&config_file)
+    let config_file = CheckedFile::open(&absolute_config)?;
+    let config_path = fs::canonicalize(&absolute_config)
         .with_context(|| format!("cannot resolve configuration {}", config_path.display()))?;
-    let config_file = CheckedFile::open(&config_path)?;
     ensure!(
         config_file.metadata()?.len() <= CONFIG_MAX_BYTES,
         "configuration exceeds 1 MiB"
     );
-    let mut config_contents = String::new();
-    config_file
-        .take(CONFIG_MAX_BYTES + 1)
-        .read_to_string(&mut config_contents)?;
-    ensure!(
-        config_contents.len() as u64 <= CONFIG_MAX_BYTES,
-        "configuration exceeds 1 MiB"
-    );
+    let config_contents = read_config_text(config_file)?;
     let config = Configuration::parse_toml(&config_contents)?;
     let input_root = config_path
         .parent()
         .context("configuration file has no parent directory")?;
 
-    let source = resolve_input(input_root, config.executable().source())?;
-    let mut inputs = vec![(config.executable().destination().clone(), source)];
-    for mapping in config.files() {
+    let mappings = config.mappings();
+    let mut inputs = Vec::with_capacity(mappings.size_hint().0);
+    for mapping in mappings {
         inputs.push((
             mapping.destination().clone(),
             resolve_input(input_root, mapping.source())?,
         ));
     }
-    inputs.sort_by(|left, right| left.0.as_str().cmp(right.0.as_str()));
+    inputs.sort_unstable_by(|left, right| left.0.as_str().cmp(right.0.as_str()));
     let mut input_bytes = 0_u64;
     for (_, source) in &inputs {
-        let size = fs::metadata(source)?.len();
+        let size = fs::symlink_metadata(source)?.len();
         ensure!(
             size <= MAX_PAYLOAD_FILE_BYTES,
             "declared file exceeds the 2 GiB package input limit"
@@ -164,7 +164,7 @@ fn prepare(config_path: &Path, output_path: &Path) -> anyhow::Result<PreparedOut
     let receipt = PackageReceipt {
         application_name: config.application_name().to_owned(),
         application_version: config.application_version().to_owned(),
-        target: config.target(),
+        target: config.target().name(),
         archive_path: output.final_path().join(ARCHIVE_FILE),
         inventory_path: output.final_path().join(INVENTORY_FILE),
     };
@@ -180,13 +180,16 @@ fn capture_and_assemble(
     inputs: Vec<(ArchivePath, PathBuf)>,
     config: &Configuration,
 ) -> anyhow::Result<()> {
-    let mut staged = Vec::new();
+    let mut staged = Vec::with_capacity(inputs.len());
     let mut staged_bytes = 0_u64;
+    let executable = config.executable().destination().as_str();
     for (path, source) in inputs {
         let (entry, measured) = capture(stage, &source, MAX_TOTAL_PAYLOAD_BYTES - staged_bytes)?;
         staged_bytes += measured.size_bytes;
-        if path.as_str() == config.executable().destination().as_str() {
-            validate_x64_pe(stage.open_entry(&entry)?, measured.size_bytes)?;
+        if path.as_str() == executable {
+            config
+                .target()
+                .validate_executable(stage.open_entry(&entry)?, measured.size_bytes)?;
         }
         staged.push(StagedPayload {
             entry,
@@ -194,9 +197,13 @@ fn capture_and_assemble(
         });
     }
 
-    let mut archive = archive::CandidateArchive::new(stage.create_archive()?);
+    let mut archive = archive::CandidateArchive::new(stage.create_archive()?, config.target());
     for file in &staged {
-        archive.add(stage.open_entry(&file.entry)?, &file.inventory)?;
+        archive.add(
+            stage.open_entry(&file.entry)?,
+            &file.inventory,
+            file.inventory.path().as_str() == executable,
+        )?;
     }
     let archive_file = archive.finish()?;
     archive_file.sync_all()?;

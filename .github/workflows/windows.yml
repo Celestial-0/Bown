@@ -15,10 +15,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: bown-windows-${{ github.workflow }}-${{ !inputs.ref && github.event.pull_request.number || github.run_id }}-${{ inputs.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !inputs.ref }}
+
 jobs:
   rust:
     name: Rust (x64 MSVC)
     runs-on: windows-2025
+    timeout-minutes: 30
     env:
       RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc
     steps:
@@ -49,7 +54,6 @@ jobs:
             break
           }
 
-          # Make Git for Windows' sh.exe available to the root justfile.
           $gitBin = Join-Path $env:ProgramFiles 'Git\bin'
           if (-not (Test-Path "$gitBin\sh.exe")) {
             choco install git.install --yes --no-progress
@@ -63,19 +67,15 @@ jobs:
           rustc --version
           just fmt
           just check
-          # Git Bash can enable backup and restore privileges on the hosted runner.
-          # Run the test recipe in PowerShell so Windows enforces the fixture ACLs.
+          # Git Bash can enable privileges that bypass the fixture ACLs.
           just --shell pwsh.exe --shell-arg -NoProfile --shell-arg -NonInteractive --shell-arg -CommandWithArgs test
-          # Keep existing Clippy warnings visible without promoting them to errors.
           cargo clippy --manifest-path workspace/Cargo.toml --locked --workspace --all-targets
           cargo doc --manifest-path workspace/Cargo.toml --locked --workspace --no-deps
           Write-Host '::endgroup::'
 
-          # Cargo resolves the rust-version inherited from workspace/Cargo.toml.
           $workspace = cargo metadata --manifest-path workspace/Cargo.toml --locked --no-deps --format-version 1 | ConvertFrom-Json
           $msrv = ($workspace.packages | Where-Object name -eq 'bown').rust_version
           if ($msrv -notmatch '^\d+\.\d+(\.\d+)?$') { throw 'Missing or invalid Bown rust-version' }
-          # Use the first patch release for a two-part minimum like 1.96.
           if ($msrv -match '^\d+\.\d+$') { $msrv += '.0' }
           $env:RUSTUP_TOOLCHAIN = "$msrv-x86_64-pc-windows-msvc"
           Write-Host "::group::Bown on Rust $msrv"
@@ -85,7 +85,6 @@ jobs:
           # Leave the test targets unfiltered to include doctests.
           cargo test --manifest-path workspace/Cargo.toml --locked -p bown --no-default-features
 
-          # Package a copy of the CLI to give the library example a real inventory.
           just build
           $cli = Join-Path $workspace.target_directory 'debug/bown.exe'
           $example = Join-Path $env:RUNNER_TEMP (New-Guid)

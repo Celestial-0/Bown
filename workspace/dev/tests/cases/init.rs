@@ -1,6 +1,7 @@
 use super::EXPECTED_BOWN_VERSION;
 use crate::support::{
-    assert_no_owned_staging_dirs, create_junction, fixture, run_init, run_package, sparse_file,
+    assert_no_owned_staging_dirs, assert_single_winner, create_directory_link, fixture,
+    init_command, package_command, run_init, run_package, sparse_file,
 };
 use std::fs;
 use std::process::Command;
@@ -78,7 +79,7 @@ fn init_never_overwrites_existing_valid_malformed_empty_directory_or_reparse_con
     let external = fixture.area.path().join("existing target");
     fs::create_dir(&external).unwrap();
     fs::write(external.join("keep"), b"reparse target content").unwrap();
-    create_junction(&fixture.config, &external);
+    create_directory_link(&fixture.config, &external);
     assert!(!run_init(&fixture, &[]).status.success());
     assert_eq!(
         fs::read(external.join("keep")).unwrap(),
@@ -184,7 +185,7 @@ fn init_rejects_missing_nonregular_reparse_and_invalid_pe_executables() {
     let external = fixture.area.path().join("external inputs");
     fs::create_dir(&external).unwrap();
     fs::write(external.join("app.exe"), &fixture.executable).unwrap();
-    create_junction(&fixture.project.join("linked"), &external);
+    create_directory_link(&fixture.project.join("linked"), &external);
     for (source, expected) in [
         ("missing.exe", "cannot read declared input"),
         ("directory.exe", "not a regular file"),
@@ -220,7 +221,7 @@ fn init_rejects_missing_file_and_reparse_configuration_parents() {
     fs::remove_file(&fixture.config).unwrap();
     fs::write(fixture.project.join("parent-file"), b"not a directory").unwrap();
     let alias = fixture.area.path().join("config junction");
-    create_junction(&alias, &fixture.project);
+    create_directory_link(&alias, &fixture.project);
     for config in [
         fixture.project.join("missing/bown.toml"),
         fixture.project.join("parent-file/bown.toml"),
@@ -240,13 +241,13 @@ fn init_rejects_missing_file_and_reparse_configuration_parents() {
     }
 }
 
+#[cfg(windows)]
 #[test]
 fn init_leaves_no_config_or_owned_material_when_staging_is_denied() {
     assert_init_denied(
         "(AD)",
         "cannot create private configuration staging directory beside output",
         |project| {
-            // Adding a file still works. Only adding a subdirectory must fail.
             let file = project.join("control.txt");
             fs::write(&file, b"control").unwrap();
             fs::remove_file(file).unwrap();
@@ -255,10 +256,10 @@ fn init_leaves_no_config_or_owned_material_when_staging_is_denied() {
     );
 }
 
+#[cfg(windows)]
 #[test]
 fn init_leaves_no_config_or_owned_material_when_publication_is_denied() {
     assert_init_denied("(WD)", "cannot publish configuration file", |project| {
-        // The staging directory and its contents must still be writable.
         let stage = tempfile::tempdir_in(project).unwrap();
         let file = stage.path().join("control.txt");
         fs::write(&file, b"control").unwrap();
@@ -266,6 +267,7 @@ fn init_leaves_no_config_or_owned_material_when_publication_is_denied() {
     });
 }
 
+#[cfg(windows)]
 fn assert_init_denied(
     rights: &str,
     expected: &str,
@@ -277,8 +279,7 @@ fn assert_init_denied(
     fs::create_dir(&other_stage).unwrap();
     fs::write(other_stage.join("keep"), b"other owner's file").unwrap();
 
-    // Give the test and CLI user a known set of rights on this disposable project.
-    // Only the parent gets the denial. Staging must be able to write its files.
+    // Deny access only on the parent so staging remains writable.
     let user = Command::new("whoami.exe")
         .args(["/user", "/fo", "csv", "/nh"])
         .output()
@@ -324,54 +325,9 @@ fn assert_init_denied(
 fn concurrent_initializations_preserve_the_single_complete_winning_config() {
     let fixture = fixture();
     fs::remove_file(&fixture.config).unwrap();
-    let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
-    let workers = (0..8)
-        .map(|index| {
-            let config = fixture.config.clone();
-            let cwd = fixture.unrelated.clone();
-            let barrier = barrier.clone();
-            std::thread::spawn(move || {
-                barrier.wait();
-                let result = Command::new(crate::support::executable())
-                    .args([
-                        "init",
-                        "--name",
-                        &format!("Winner {index}"),
-                        "--app-version",
-                        "1.2.3",
-                        "--executable",
-                        "release build/fixture café.exe",
-                        "--destination",
-                        "Demo App.exe",
-                        "--config",
-                        config.to_str().unwrap(),
-                    ])
-                    .current_dir(cwd)
-                    .output()
-                    .unwrap();
-                (index, result)
-            })
-        })
-        .collect::<Vec<_>>();
-    let results = workers
-        .into_iter()
-        .map(|worker| worker.join().unwrap())
-        .collect::<Vec<_>>();
-    let winners = results
-        .iter()
-        .filter(|(_, result)| result.status.success())
-        .collect::<Vec<_>>();
-    assert_eq!(winners.len(), 1);
-    for (_, result) in results
-        .iter()
-        .filter(|(_, result)| !result.status.success())
-    {
-        let message = String::from_utf8_lossy(&result.stderr);
-        assert!(
-            message.contains("already exists") || message.contains("without replacing"),
-            "{message}"
-        );
-    }
+    let winner = assert_single_winner(|index| {
+        init_command(&fixture, &["--name", &format!("Winner {index}")])
+    });
     let config_bytes = fs::read(&fixture.config).unwrap();
     let result = run_package(&fixture);
     assert!(
@@ -381,10 +337,7 @@ fn concurrent_initializations_preserve_the_single_complete_winning_config() {
     );
     let inventory: serde_json::Value =
         serde_json::from_slice(&fs::read(fixture.output.join("inventory.json")).unwrap()).unwrap();
-    assert_eq!(
-        inventory["application"]["name"],
-        format!("Winner {}", winners[0].0)
-    );
+    assert_eq!(inventory["application"]["name"], format!("Winner {winner}"));
     assert!(!run_init(&fixture, &[]).status.success());
     assert_eq!(fs::read(&fixture.config).unwrap(), config_bytes);
     assert_eq!(fs::read(&fixture.source).unwrap(), fixture.executable);
@@ -432,14 +385,7 @@ fn init_defaults_target_and_archive_filename_without_cargo_discovery_or_builds()
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
-    let result = Command::new(crate::support::executable())
-        .args([
-            "package",
-            "--config",
-            fixture.config.to_str().unwrap(),
-            "--output",
-            fixture.output.to_str().unwrap(),
-        ])
+    let result = package_command(&fixture, &fixture.config)
         .env("PATH", "")
         .current_dir(fixture.area.path())
         .output()

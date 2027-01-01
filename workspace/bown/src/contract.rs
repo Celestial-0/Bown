@@ -1,5 +1,3 @@
-//! Private, complete version-1 release definition and naming contracts.
-
 mod inventory;
 
 pub(crate) use inventory::{Inventory, Payload};
@@ -8,45 +6,127 @@ use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub(crate) const CONFIG_SCHEMA_VERSION: u32 = 1;
 pub(crate) const CONFIG_MAX_BYTES: u64 = 1024 * 1024;
 pub(crate) const INVENTORY_MAX_BYTES: u64 = 1024 * 1024;
 pub(crate) const INVENTORY_FILE: &str = "inventory.json";
-pub(crate) const WINDOWS_X64_TARGET: &str = "x86_64-pc-windows-msvc";
-/// Includes the executable. Shared with consumers of the version-1 payload contract.
+const WINDOWS_X64_TARGET: &str = "x86_64-pc-windows-msvc";
+const LINUX_X64_TARGET: &str = "x86_64-unknown-linux-gnu";
+/// Includes the executable on both targets.
 pub(crate) const MAX_PAYLOAD_FILES: usize = 1024;
 pub(crate) const MAX_PAYLOAD_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 pub(crate) const MAX_TOTAL_PAYLOAD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Target {
+    WindowsX64,
+    LinuxX64,
+}
+
+enum Document {
+    Configuration,
+    Inventory,
+}
+
+pub(crate) enum ZipDefaults {
+    Dos { permissions: u16 },
+    Unix { permissions: u16 },
+}
+
+impl Target {
+    fn decode(value: &str, version: u32, document: Document) -> anyhow::Result<Self> {
+        let (prefix, label) = match document {
+            Document::Configuration => ("", "configuration"),
+            Document::Inventory => ("release inventory ", "release inventory"),
+        };
+        let target = Self::parse(value, prefix)?;
+        let expected = target.schema_version();
+        ensure!(
+            version == expected,
+            "unsupported {label} schema_version {version}; target {value:?} requires schema_version {expected}"
+        );
+        Ok(target)
+    }
+
+    fn parse(value: &str, prefix: &str) -> anyhow::Result<Self> {
+        match value {
+            WINDOWS_X64_TARGET => Ok(Self::WindowsX64),
+            LINUX_X64_TARGET => Ok(Self::LinuxX64),
+            _ => anyhow::bail!(
+                "unsupported {prefix}target {value:?}; supported targets are {WINDOWS_X64_TARGET} and {LINUX_X64_TARGET}"
+            ),
+        }
+    }
+
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::WindowsX64 => WINDOWS_X64_TARGET,
+            Self::LinuxX64 => LINUX_X64_TARGET,
+        }
+    }
+
+    const fn schema_version(self) -> u32 {
+        match self {
+            Self::WindowsX64 => 1,
+            Self::LinuxX64 => 2,
+        }
+    }
+
+    pub(crate) fn validate_executable(
+        self,
+        file: impl std::io::Read + std::io::Seek,
+        size: u64,
+    ) -> anyhow::Result<()> {
+        match self {
+            Self::WindowsX64 => crate::pe::validate_x64_pe(file, size),
+            Self::LinuxX64 => crate::elf::validate_x64_elf(file, size),
+        }
+    }
+
+    pub(crate) const fn zip_defaults(self, executable: bool) -> ZipDefaults {
+        match self {
+            Self::WindowsX64 => ZipDefaults::Dos { permissions: 0o644 },
+            Self::LinuxX64 => ZipDefaults::Unix {
+                permissions: Self::linux_permissions(executable),
+            },
+        }
+    }
+
+    /// A required mode also requires a Unix creator. Windows v1 accepts
+    /// any metadata that passes the common regular-file checks.
+    pub(crate) const fn required_unix_mode(self, executable: bool) -> Option<u16> {
+        match self {
+            Self::WindowsX64 => None,
+            Self::LinuxX64 => Some(0o100000 | Self::linux_permissions(executable)),
+        }
+    }
+
+    const fn linux_permissions(executable: bool) -> u16 {
+        if executable { 0o755 } else { 0o644 }
+    }
+}
 
 const MAX_ARCHIVE_PATH_BYTES: usize = 240;
 const MAX_SOURCE_PATH_BYTES: usize = 1024;
 const MAX_PATH_COMPONENT_BYTES: usize = 180;
 
-/// A complete validated configuration. Its private fields can only be populated
-/// by strict TOML decoding or the checked initialization constructor.
 pub(crate) struct Configuration {
     application_name: String,
     application_version: String,
-    target: &'static str,
+    target: Target,
     executable: Mapping,
     files: Vec<Mapping>,
 }
 
-/// One mapping whose source and destination have passed their distinct policies.
 pub(crate) struct Mapping {
     source: SourcePath,
     destination: ArchivePath,
 }
 
-/// A config-relative source name; filesystem containment and opened-file facts
-/// remain with the native resolver.
 pub(crate) struct SourcePath(String);
 
-/// A portable destination name inside a release archive.
 #[derive(Clone)]
 pub(crate) struct ArchivePath(String);
 
-/// A single filename that names a distinct sibling archive, never a directory.
 pub(crate) struct SiblingFileName(String);
 
 #[derive(Deserialize, Serialize)]
@@ -75,8 +155,6 @@ struct MappingRecord {
 }
 
 impl Configuration {
-    /// Decode an already-acquired TOML document and establish every format
-    /// invariant before a feature resolves any declared source.
     pub(crate) fn parse_toml(contents: &str) -> anyhow::Result<Self> {
         ensure!(
             contents.len() as u64 <= CONFIG_MAX_BYTES,
@@ -84,10 +162,14 @@ impl Configuration {
         );
         let record: ConfigurationRecord =
             toml::from_str(contents).context("invalid release configuration")?;
-        Self::from_record(record)
+        let target = Target::decode(
+            &record.target,
+            record.schema_version,
+            Document::Configuration,
+        )?;
+        Self::from_mappings(record.application, target, record.executable, record.files)
     }
 
-    /// Construct the same complete contract from explicit `init` arguments.
     pub(crate) fn for_initialization(
         name: String,
         version: String,
@@ -95,35 +177,23 @@ impl Configuration {
         executable_source: String,
         executable_destination: String,
     ) -> anyhow::Result<Self> {
-        Self::from_record(ConfigurationRecord {
-            schema_version: CONFIG_SCHEMA_VERSION,
-            application: ApplicationRecord { name, version },
-            target,
-            executable: MappingRecord {
+        Self::from_mappings(
+            ApplicationRecord { name, version },
+            Target::parse(&target, "")?,
+            MappingRecord {
                 source: executable_source,
                 destination: executable_destination,
             },
-            files: Vec::new(),
-        })
+            Vec::new(),
+        )
     }
 
-    fn from_record(record: ConfigurationRecord) -> anyhow::Result<Self> {
-        ensure!(
-            record.schema_version == CONFIG_SCHEMA_VERSION,
-            "unsupported configuration schema_version {}; supported version is {CONFIG_SCHEMA_VERSION}",
-            record.schema_version
-        );
-        let target = record.target;
-        let executable = record.executable;
-        let files = record.files;
-        let name = record.application.name;
-        let version = record.application.version;
-
-        ensure!(
-            target == WINDOWS_X64_TARGET,
-            "unsupported target {:?}; supported target is {WINDOWS_X64_TARGET}",
-            target
-        );
+    fn from_mappings(
+        ApplicationRecord { name, version }: ApplicationRecord,
+        target: Target,
+        executable: MappingRecord,
+        files: Vec<MappingRecord>,
+    ) -> anyhow::Result<Self> {
         validate_application_name(&name)?;
         semver::Version::parse(&version).context("invalid application version")?;
         ensure!(
@@ -146,28 +216,25 @@ impl Configuration {
             .into_iter()
             .map(Mapping::from_record)
             .collect::<anyhow::Result<Vec<_>>>()?;
-        let destinations = std::iter::once(&executable.destination)
-            .chain(files.iter().map(|mapping| &mapping.destination));
-        reject_destination_collisions(destinations)?;
-
-        Ok(Self {
+        let config = Self {
             application_name: name,
             application_version: version,
-            target: WINDOWS_X64_TARGET,
+            target,
             executable,
             files,
-        })
+        };
+        reject_destination_collisions(config.mappings().map(Mapping::destination))?;
+        Ok(config)
     }
 
-    /// Encode the same strict v1 wire format used by packaging.
     pub(crate) fn to_toml(&self) -> anyhow::Result<String> {
         let record = ConfigurationRecord {
-            schema_version: CONFIG_SCHEMA_VERSION,
+            schema_version: self.target.schema_version(),
             application: ApplicationRecord {
                 name: self.application_name.clone(),
                 version: self.application_version.clone(),
             },
-            target: self.target.to_owned(),
+            target: self.target.name().to_owned(),
             executable: MappingRecord::from(&self.executable),
             files: self.files.iter().map(MappingRecord::from).collect(),
         };
@@ -182,7 +249,7 @@ impl Configuration {
         &self.application_version
     }
 
-    pub(crate) fn target(&self) -> &'static str {
+    pub(crate) fn target(&self) -> Target {
         self.target
     }
 
@@ -190,46 +257,8 @@ impl Configuration {
         &self.executable
     }
 
-    pub(crate) fn files(&self) -> impl Iterator<Item = &Mapping> {
-        self.files.iter()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Configuration;
-
-    #[test]
-    fn supplied_configuration_documents_are_bounded_before_toml_decoding() {
-        let oversized_document = " ".repeat(1024 * 1024 + 1);
-        let error = Configuration::parse_toml(&oversized_document)
-            .err()
-            .expect("oversized document must be rejected before decoding");
-        assert!(error.to_string().contains("configuration exceeds 1 MiB"));
-    }
-
-    #[test]
-    fn configuration_decoding_preserves_typed_parser_and_version_causes() {
-        let syntax = Configuration::parse_toml("schema_version =")
-            .err()
-            .expect("malformed TOML must fail");
-        assert!(syntax.downcast_ref::<toml::de::Error>().is_some());
-        assert!(format!("{syntax:#}").contains("invalid release configuration"));
-
-        let invalid_version = r#"schema_version = 1
-target = "x86_64-pc-windows-msvc"
-[application]
-name = "Demo App"
-version = "not-a-version"
-[executable]
-source = "Demo.exe"
-destination = "Demo.exe"
-"#;
-        let version = Configuration::parse_toml(invalid_version)
-            .err()
-            .expect("invalid application version must fail");
-        assert!(version.downcast_ref::<semver::Error>().is_some());
-        assert!(format!("{version:#}").contains("invalid application version"));
+    pub(crate) fn mappings(&self) -> impl Iterator<Item = &Mapping> {
+        std::iter::once(&self.executable).chain(&self.files)
     }
 }
 
@@ -279,11 +308,7 @@ impl ArchivePath {
         let value = value.into();
         validate_relative_path(&value, "destination", None)?;
         ensure!(
-            value.is_ascii()
-                && value.chars().all(|character| {
-                    character.is_ascii_alphanumeric()
-                        || matches!(character, ' ' | '.' | '_' | '-' | '/')
-                }),
+            value.bytes().all(|b| b == b'/' || is_name_byte(b)),
             "destination paths may use only ASCII letters, digits, spaces, '/', '.', '_' and '-'"
         );
         ensure!(
@@ -316,19 +341,26 @@ impl SiblingFileName {
     }
 }
 
-pub(crate) fn validate_application_name(name: &str) -> anyhow::Result<()> {
+fn is_name_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'.' | b'_' | b'-')
+}
+
+pub(crate) fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn validate_application_name(name: &str) -> anyhow::Result<()> {
     ensure!(
         !name.is_empty() && name.len() <= 64,
         "application name must contain 1 to 64 bytes"
     );
     ensure!(
         name.trim() == name
-            && name
-                .chars()
-                .any(|character| character.is_ascii_alphanumeric())
-            && name.chars().all(|character| {
-                character.is_ascii_alphanumeric() || matches!(character, ' ' | '.' | '_' | '-')
-            }),
+            && name.bytes().any(|byte| byte.is_ascii_alphanumeric())
+            && name.bytes().all(is_name_byte),
         "application name may contain only ASCII letters, digits, spaces, '.', '_' and '-' and may not start or end with a space"
     );
     Ok(())
@@ -373,24 +405,29 @@ pub(crate) fn validate_windows_component(component: &str) -> anyhow::Result<()> 
         "path contains a character unsupported by the Windows naming policy"
     );
     let stem = component
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches(' ');
-    let upper = stem.to_ascii_uppercase();
-    let reserved = matches!(
-        upper.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) || ["COM", "LPT"].iter().any(|prefix| {
-        upper.strip_prefix(prefix).is_some_and(|suffix| {
-            matches!(
+        .split_once('.')
+        .map_or(component, |(name, _)| name);
+    ensure!(
+        !is_device_name(stem.trim_end_matches(' ')),
+        "path uses a reserved Windows device name"
+    );
+    Ok(())
+}
+
+fn is_device_name(stem: &str) -> bool {
+    if ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"]
+        .iter()
+        .any(|name| stem.eq_ignore_ascii_case(name))
+    {
+        return true;
+    }
+    stem.split_at_checked(3).is_some_and(|(prefix, suffix)| {
+        (prefix.eq_ignore_ascii_case("COM") || prefix.eq_ignore_ascii_case("LPT"))
+            && matches!(
                 suffix,
                 "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
             )
-        })
-    });
-    ensure!(!reserved, "path uses a reserved Windows device name");
-    Ok(())
+    })
 }
 
 fn validate_relative_path(
@@ -409,15 +446,54 @@ fn validate_relative_path(
         !value.starts_with('/') && !value.contains('\\') && !value.contains(':'),
         "{label} path must be a relative path using '/' separators only"
     );
-    let components = value.split('/').collect::<Vec<_>>();
+    // Structural errors take precedence over invalid component names.
+    let components = value.split('/');
     ensure!(
         components
-            .iter()
-            .all(|part| !part.is_empty() && *part != "." && *part != ".."),
+            .clone()
+            .all(|part| !matches!(part, "" | "." | "..")),
         "{label} path contains an empty, '.' or '..' component"
     );
     for component in components {
         validate_windows_component(component)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Configuration;
+
+    #[test]
+    fn supplied_configuration_documents_are_bounded_before_toml_decoding() {
+        let oversized_document = " ".repeat(1024 * 1024 + 1);
+        let error = Configuration::parse_toml(&oversized_document)
+            .err()
+            .expect("oversized document must be rejected before decoding");
+        assert!(error.to_string().contains("configuration exceeds 1 MiB"));
+    }
+
+    #[test]
+    fn configuration_decoding_preserves_typed_parser_and_version_causes() {
+        let syntax = Configuration::parse_toml("schema_version =")
+            .err()
+            .expect("malformed TOML must fail");
+        assert!(syntax.downcast_ref::<toml::de::Error>().is_some());
+        assert!(format!("{syntax:#}").contains("invalid release configuration"));
+
+        let invalid_version = r#"schema_version = 1
+target = "x86_64-pc-windows-msvc"
+[application]
+name = "Demo App"
+version = "not-a-version"
+[executable]
+source = "Demo.exe"
+destination = "Demo.exe"
+"#;
+        let version = Configuration::parse_toml(invalid_version)
+            .err()
+            .expect("invalid application version must fail");
+        assert!(version.downcast_ref::<semver::Error>().is_some());
+        assert!(format!("{version:#}").contains("invalid application version"));
+    }
 }

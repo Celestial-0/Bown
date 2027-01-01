@@ -19,9 +19,9 @@ const MANUAL_SECTIONS = [
     description: "Check commands, TOML fields, ZIP rules and exit codes.",
   },
   {
-    href: "/docs/project/status",
-    title: "Current status",
-    description: "Check the Windows x64 requirements and limits.",
+    href: "/docs/project/v0-0-3",
+    title: "Changes in 0.0.3",
+    description: "Upgrade from 0.0.2 and choose which checks to require.",
   },
   {
     href: "/docs/validation",
@@ -116,10 +116,6 @@ export default function HomePage() {
                   <code className="font-mono text-[0.76rem]">
                     {bownVersion}
                   </code>
-                  <span aria-hidden="true" className="mx-1 text-input">
-                    ·
-                  </span>
-                  <code className="font-mono text-[0.76rem]">win-x64</code>
                 </dd>
               </div>
               <div className="-mt-px min-w-0 border-t border-border py-3 pr-3.5 transition-colors duration-120 hover:border-t-primary sm:border-t-2 sm:border-t-transparent sm:border-l sm:border-l-border sm:pt-3.5 sm:pb-0 sm:pl-3.5">
@@ -173,7 +169,8 @@ export default function HomePage() {
             <p className="mt-4 mb-0 max-w-[56ch] text-base leading-relaxed text-muted-foreground text-pretty">
               Build your application first. List each runtime file in the
               configuration file. Bown creates a deterministic ZIP archive and a
-              separate JSON inventory. You can check the archive offline.
+              separate JSON inventory. This example uses the default Windows
+              target.
             </p>
           </div>
           <WorkflowWorkbench />
@@ -197,9 +194,11 @@ export default function HomePage() {
                 bown verify
               </code>{" "}
               checks the ZIP archive against the inventory. It does not extract
-              or run any files. Both files are unsigned. Anyone who replaces
-              both can make them match. A match cannot identify the publisher or
-              show that the application is safe to run.
+              or run any files. A byte match alone cannot identify the
+              publisher. You can also check a detached publisher signature,
+              require files at specific paths and inspect static Windows DLL
+              imports. These checks cannot show that the application is safe to
+              run.
             </p>
             <div className="mt-8 border-t border-border pt-6">
               <h3 className="m-0 text-base font-semibold text-foreground">

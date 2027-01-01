@@ -4,7 +4,6 @@ use std::process::{Command, Output};
 use std::sync::LazyLock;
 
 // Cargo only sets CARGO_BIN_EXE_* for binaries in the test's own package.
-// Resolve the artifact once, including when the target directory is customized.
 pub(crate) fn executable() -> &'static Path {
     static BOWN: LazyLock<PathBuf> = LazyLock::new(|| {
         if let Some(path) = std::env::var_os("BOWN_EXE") {
@@ -66,38 +65,81 @@ pub(crate) fn run_command(arguments: &[&str], current_dir: &Path) -> Output {
 }
 
 pub(crate) fn run_init(fixture: &PackageFixture, options: &[&str]) -> Output {
+    init_command(fixture, options)
+        .output()
+        .expect("run bown init")
+}
+
+pub(crate) fn init_command(fixture: &PackageFixture, options: &[&str]) -> Command {
     let mut arguments = vec![
-        "init",
-        "--name",
-        "Demo App",
-        "--app-version",
-        "1.2.3",
-        "--executable",
-        "release build/fixture café.exe",
-        "--destination",
-        "Demo App.exe",
-        "--config",
-        fixture.config.to_str().unwrap(),
+        ["--name", "Demo App"],
+        ["--app-version", "1.2.3"],
+        ["--executable", "release build/fixture café.exe"],
+        ["--destination", "Demo App.exe"],
+        ["--config", fixture.config.to_str().unwrap()],
     ];
-    for pair in options.chunks_exact(2) {
-        if let Some(index) = arguments.iter().position(|argument| *argument == pair[0]) {
-            arguments[index + 1] = pair[1];
+    let (pairs, trailing) = options.as_chunks::<2>();
+    assert!(trailing.is_empty(), "expected init option/value pairs");
+    for &pair in pairs {
+        if let Some(argument) = arguments.iter_mut().find(|arg| arg[0] == pair[0]) {
+            *argument = pair;
         } else {
-            arguments.extend_from_slice(pair);
+            arguments.push(pair);
         }
     }
-    run_command(&arguments, &fixture.unrelated)
+    let mut command = Command::new(executable());
+    command
+        .arg("init")
+        .args(arguments.as_flattened())
+        .current_dir(&fixture.unrelated);
+    command
 }
 
 pub(crate) fn run_package(fixture: &PackageFixture) -> Output {
-    run_command(
-        &[
-            "package",
-            "--config",
-            fixture.config.to_str().unwrap(),
-            "--output",
-            fixture.output.to_str().unwrap(),
-        ],
-        &fixture.unrelated,
-    )
+    package_command(fixture, &fixture.config)
+        .output()
+        .expect("run bown package")
+}
+
+pub(crate) fn package_command(fixture: &PackageFixture, config: &Path) -> Command {
+    let mut command = Command::new(executable());
+    command
+        .args(["package", "--config"])
+        .arg(config)
+        .arg("--output")
+        .arg(&fixture.output)
+        .current_dir(&fixture.unrelated);
+    command
+}
+
+pub(crate) fn assert_single_winner(prepare: impl Fn(usize) -> Command) -> usize {
+    let commands: [_; 8] = std::array::from_fn(prepare);
+    let start = &std::sync::Barrier::new(commands.len());
+    let results = std::thread::scope(|scope| {
+        commands
+            .map(|mut command| {
+                scope.spawn(move || {
+                    start.wait();
+                    command.output().unwrap()
+                })
+            })
+            .map(|worker| worker.join().unwrap())
+    });
+    let mut winner = None;
+    for (index, result) in results.into_iter().enumerate() {
+        if result.status.success() {
+            assert!(
+                winner.replace(index).is_none(),
+                "multiple writers succeeded"
+            );
+        } else {
+            assert_eq!(result.status.code(), Some(2), "{result:?}");
+            let message = String::from_utf8_lossy(&result.stderr);
+            assert!(
+                message.contains("already exists") || message.contains("without replacing"),
+                "{message}"
+            );
+        }
+    }
+    winner.expect("one writer must succeed")
 }

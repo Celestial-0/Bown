@@ -1,11 +1,10 @@
 use super::EXPECTED_BOWN_VERSION;
 use crate::support::{
-    assert_no_owned_staging_dirs, create_junction, digest, fixture, run_package, sparse_file,
-    valid_config, with_files,
+    assert_no_owned_staging_dirs, assert_single_winner, create_directory_link, digest, fixture,
+    package_command, run_package, sparse_file, valid_config, with_files,
 };
 use std::fs;
 use std::io::Read;
-use std::process::Command;
 use zip::ZipArchive;
 
 #[test]
@@ -379,13 +378,13 @@ fn rejects_destination_traversal_and_windows_reserved_names() {
 }
 
 #[test]
-fn rejects_windows_directory_junctions_in_declared_source_paths() {
+fn rejects_directory_links_in_declared_source_paths() {
     let fixture = fixture();
     let external = fixture.area.path().join("external source");
     fs::create_dir_all(&external).unwrap();
     fs::copy(&fixture.source, external.join("fixture café.exe")).unwrap();
     let junction = fixture.project.join("release build").join("linked input");
-    create_junction(&junction, &external);
+    create_directory_link(&junction, &external);
     fs::write(
         &fixture.config,
         valid_config().replace(
@@ -423,11 +422,17 @@ fn rejects_case_variant_output_aliases_inside_input_tree() {
         .project
         .with_file_name("project café with spaces")
         .join("candidate");
+    // On case-sensitive volumes the case variant names a missing parent.
+    let expected = if fixture.output.parent().unwrap().try_exists().unwrap() {
+        "outside the configuration/input directory"
+    } else {
+        "path component does not exist"
+    };
     let output = run_package(&fixture);
     assert!(!output.status.success());
     assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .contains("outside the configuration/input directory")
+        String::from_utf8_lossy(&output.stderr).contains(expected),
+        "{output:?}"
     );
     assert!(!fixture.output.exists());
     assert_eq!(fs::read(&fixture.source).unwrap(), fixture.executable);
@@ -525,63 +530,18 @@ fn concurrent_packages_for_one_output_never_replace_the_winner() {
     let unrelated_stage = fixture.area.path().join(".bown-stage-another-owner");
     fs::create_dir(&unrelated_stage).unwrap();
     fs::write(unrelated_stage.join("keep"), b"other owner").unwrap();
-    let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
-    let output_path = fixture.output.clone();
-    let cwd = fixture.unrelated.clone();
-    let workers = (0..8)
-        .map(|index| {
-            let asset = format!("winner-{index}.txt");
-            fs::write(fixture.project.join(&asset), format!("winner {index}")).unwrap();
-            let config = fixture.project.join(format!("bown-{index}.toml"));
-            fs::write(&config, with_files(&[(&asset, "winner.txt")])).unwrap();
-            let output_path = output_path.clone();
-            let cwd = cwd.clone();
-            let barrier = barrier.clone();
-            std::thread::spawn(move || {
-                barrier.wait();
-                let result = Command::new(crate::support::executable())
-                    .args([
-                        "package",
-                        "--config",
-                        config.to_str().unwrap(),
-                        "--output",
-                        output_path.to_str().unwrap(),
-                    ])
-                    .current_dir(cwd)
-                    .output()
-                    .unwrap();
-                (index, result)
-            })
-        })
-        .collect::<Vec<_>>();
-    let results = workers
-        .into_iter()
-        .map(|worker| worker.join().unwrap())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        results
-            .iter()
-            .filter(|(_, result)| result.status.success())
-            .count(),
-        1
-    );
-    assert_eq!(
-        results
-            .iter()
-            .filter(|(_, result)| !result.status.success())
-            .count(),
-        7
-    );
+    let winner = assert_single_winner(|index| {
+        let asset = format!("winner-{index}.txt");
+        fs::write(fixture.project.join(&asset), format!("winner {index}")).unwrap();
+        let config = fixture.project.join(format!("bown-{index}.toml"));
+        fs::write(&config, with_files(&[(&asset, "winner.txt")])).unwrap();
+        package_command(&fixture, &config)
+    });
     assert_eq!(fs::read_dir(&fixture.output).unwrap().count(), 2);
     let archive = fs::read(fixture.output.join("candidate.zip")).unwrap();
     let inventory: serde_json::Value =
         serde_json::from_slice(&fs::read(fixture.output.join("inventory.json")).unwrap()).unwrap();
     assert_eq!(inventory["artifact"]["sha256"], digest(&archive));
-    let winner = results
-        .iter()
-        .find(|(_, result)| result.status.success())
-        .unwrap()
-        .0;
     let mut zip = ZipArchive::new(std::io::Cursor::new(&archive)).unwrap();
     let mut actual = String::new();
     zip.by_name("winner.txt")
@@ -637,7 +597,7 @@ fn rejects_duplicate_case_and_file_directory_destination_conflicts() {
 fn rejects_reparse_components_in_configuration_directory_before_canonicalizing() {
     let mut fixture = fixture();
     let alias = fixture.area.path().join("config junction");
-    create_junction(&alias, &fixture.project);
+    create_directory_link(&alias, &fixture.project);
     fixture.config = alias.join("bown-release.toml");
     let result = run_package(&fixture);
     assert!(!result.status.success());
@@ -792,7 +752,7 @@ fn rejects_missing_nonregular_reparse_and_unknown_field_assets_without_publishin
     let external = fixture.area.path().join("external");
     fs::create_dir(&external).unwrap();
     fs::write(external.join("asset.dat"), b"external bytes").unwrap();
-    create_junction(&fixture.project.join("linked"), &external);
+    create_directory_link(&fixture.project.join("linked"), &external);
     let cases = [
         (
             with_files(&[("missing.dat", "asset.dat")]),
@@ -895,6 +855,7 @@ fn rejects_asset_input_output_overlap_and_preserves_existing_output_file() {
     assert_no_owned_staging_dirs(fixture.area.path());
 }
 
+#[cfg(windows)]
 #[test]
 fn copy_failure_cleans_only_its_stage_and_preserves_all_inputs() {
     use std::os::windows::fs::OpenOptionsExt;
@@ -932,7 +893,7 @@ fn rejects_oversized_config_and_reparse_output_parent() {
     let parent = fixture.area.path().join("output parent");
     fs::create_dir(&parent).unwrap();
     let alias = fixture.area.path().join("output junction");
-    create_junction(&alias, &parent);
+    create_directory_link(&alias, &parent);
     fixture.output = alias.join("candidate");
     let result = run_package(&fixture);
     assert!(!result.status.success());

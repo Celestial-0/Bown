@@ -1,11 +1,10 @@
 use crate::contract::{CONFIG_MAX_BYTES, Configuration, MAX_PAYLOAD_FILE_BYTES};
 use crate::native::{CheckedFile, CheckedTarget, CleanupFailure, Stage, StageEntry, resolve_input};
-use crate::pe::validate_x64_pe;
 use anyhow::{Context, ensure};
 use std::io::Write;
 use std::path::PathBuf;
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
 mod tests;
 
 /// Application name, version, paths and target for [`initialize`].
@@ -32,7 +31,8 @@ pub struct InitOptions {
     /// With `None`, Bown uses the source filename. Specify a destination
     /// if the filename contains other characters.
     pub destination: Option<String>,
-    /// Release target. Set this to `x86_64-pc-windows-msvc`.
+    /// Release target. Use `x86_64-pc-windows-msvc` or
+    /// `x86_64-unknown-linux-gnu`.
     pub target: String,
 }
 
@@ -51,7 +51,7 @@ pub struct InitReceipt {
     pub cleanup_warning: Option<CleanupFailure>,
 }
 
-pub(crate) struct PreparedConfiguration {
+struct PreparedConfiguration {
     stage: Stage,
     entry: StageEntry,
     target: CheckedTarget,
@@ -59,15 +59,23 @@ pub(crate) struct PreparedConfiguration {
 }
 
 impl PreparedConfiguration {
-    pub(crate) fn into_parts(self) -> (Stage, StageEntry, CheckedTarget, InitReceipt) {
-        (self.stage, self.entry, self.target, self.receipt)
+    fn commit(mut self) -> anyhow::Result<InitReceipt> {
+        let context = "cannot publish configuration file";
+        self.receipt.cleanup_warning = self.stage.move_entry(self.entry, self.target, context)?;
+        Ok(self.receipt)
+    }
+
+    #[cfg(test)]
+    fn commit_with(self, hook: impl FnOnce(&std::path::Path)) -> anyhow::Result<InitReceipt> {
+        self.stage.before_move(hook);
+        self.commit()
     }
 }
 
-/// Create a version-1 TOML configuration for a prebuilt Windows x64 application.
+/// Create a target-specific TOML configuration for a prebuilt x86-64 application.
 ///
-/// Bown checks the PE32+ structure of the executable. It does not run or move
-/// the executable. The new configuration file maps only the main executable.
+/// Bown checks the PE32+ or ELF64 structure selected by the target. It does not
+/// run or move the executable. The new configuration file maps only the main executable.
 /// Check [`InitReceipt::cleanup_warning`] even on success.
 /// Before you call [`crate::package()`], add a `[[files]]` entry for each
 /// resource, DLL or notice.
@@ -128,27 +136,20 @@ fn prepare(options: InitOptions) -> anyhow::Result<PreparedConfiguration> {
     );
     let source = resolve_input(output.parent(), config.executable().source())
         .context("invalid executable source (relative to the configuration directory)")?;
-    ensure!(
-        std::fs::metadata(&source)?.len() <= MAX_PAYLOAD_FILE_BYTES,
-        "executable exceeds the 2 GiB package input limit"
-    );
     let executable_file = CheckedFile::open(&source).context("invalid prebuilt executable")?;
     let executable_size = executable_file.metadata()?.len();
-    validate_x64_pe(executable_file, executable_size).context("invalid prebuilt executable")?;
+    ensure!(
+        executable_size <= MAX_PAYLOAD_FILE_BYTES,
+        "executable exceeds the 2 GiB package input limit"
+    );
+    config
+        .target()
+        .validate_executable(executable_file, executable_size)
+        .context("invalid prebuilt executable")?;
 
     let mut stage = Stage::beside(&output)
         .context("cannot create private configuration staging directory beside output")?;
-    let written = (|| {
-        let (entry, mut file) = stage
-            .create_entry()
-            .context("cannot create staged configuration")?;
-        file.write_all(contents.as_bytes())
-            .context("cannot write complete configuration")?;
-        file.sync_all()
-            .context("cannot sync complete configuration")?;
-        Ok(entry)
-    })();
-    let entry = match written {
+    let entry = match write_configuration(&mut stage, &contents) {
         Ok(entry) => entry,
         Err(primary) => return Err(stage.abort(primary)),
     };
@@ -164,4 +165,15 @@ fn prepare(options: InitOptions) -> anyhow::Result<PreparedConfiguration> {
         target: output,
         receipt,
     })
+}
+
+fn write_configuration(stage: &mut Stage, contents: &str) -> anyhow::Result<StageEntry> {
+    let (entry, mut file) = stage
+        .create_entry()
+        .context("cannot create staged configuration")?;
+    file.write_all(contents.as_bytes())
+        .context("cannot write complete configuration")?;
+    file.sync_all()
+        .context("cannot sync complete configuration")?;
+    Ok(entry)
 }

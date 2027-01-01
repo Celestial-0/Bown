@@ -1,6 +1,6 @@
 ---
 title: Archive and inventory
-description: The ZIP archive layout, JSON inventory, deterministic output and verification limits for version 1.
+description: ZIP entries, file modes, JSON inventory fields and verification limits for Windows and Linux candidates.
 ---
 
 ## Candidate layout
@@ -13,7 +13,16 @@ Bown keeps the inventory outside the ZIP archive. This lets Bown record the fina
 
 The ZIP archive contains one regular file entry for each mapping in the configuration file. Bown stores each entry without compression. It preserves case and sorts the normalized destinations in ascending ASCII byte order. The ZIP archive has no directory entries.
 
-Bown sets the DOS timestamp of each entry to `1980-01-01 00:00:00`. It sets the Unix regular file mode to `0644`. It does not copy timestamps or file system permissions from the source files.
+Bown sets the DOS timestamp of each entry to `1980-01-01 00:00:00`.
+The release target determines the creator and permissions in the central directory.
+Bown ignores source timestamps, execute permissions and special permission bits.
+
+- **Windows (schema 1).** Bown writes DOS creator ID `0` and regular files with `0644` permissions. Verification accepts other creator IDs and permissions for regular files.
+- **Linux (schema 2).** Each entry must have Unix creator ID `3`. The high 16 bits of the external attributes must give the exact octal regular-file mode. Use `0100755` for the main executable path and `0100644` for every other file. This includes a second copy of the executable at another path.
+
+For Linux, `bown verify` checks the creator and modes even when all digests match.
+It does not set permissions on your computer. An extraction tool can discard the execute permissions.
+Check the extracted files separately before you test a trusted application.
 
 ## Filename representations and extra fields
 
@@ -27,7 +36,7 @@ One or both headers can contain a matching field. The UTF-8 filename flag is opt
 
 Bown rejects a different filename even if that name is safe. It does not normalize alternate names to make them match. It also rejects path traversal, invalid UTF-8, stale CRCs, unknown versions and duplicate Unicode Path fields.
 
-Each extra-field area must contain only complete fields. Each field must have a header, a length and a body. The version 1 verifier also supports the following field IDs.
+Each extra-field area must contain only complete fields. Each field must have a header, a length and a body. Both schemas also support the following field IDs.
 
 - `0x0001` for ZIP64 sizes and offsets.
 - `0x000a` and `0x5455` for NTFS and extended timestamps.
@@ -57,26 +66,30 @@ Bown does not interpret or authenticate the contents of this metadata. The metad
 
 ## Inventory fields
 
-Schema version 1 requires the following fields in the JSON inventory. Bown rejects unknown fields, including unknown fields in nested objects.
+Both schemas require the same JSON fields. Bown rejects unknown fields, including unknown fields in nested objects.
+Use the schema and target from the [release configuration](/docs/reference/configuration#application-and-target).
+Bown rejects other combinations. Readers that support only schema 1 reject Linux candidates.
 
-- `schema_version` must be the integer `1`.
+- `schema_version` must be the integer `1` for Windows or `2` for Linux.
 - `application.name` and `application.version` identify the application. Both must follow the [configuration rules](/docs/reference/configuration#application-and-target).
-- `target` must be `"x86_64-pc-windows-msvc"`.
+- `target` must be `"x86_64-pc-windows-msvc"` for schema 1 or `"x86_64-unknown-linux-gnu"` for schema 2.
 - `artifact.kind` must be `"zip"`.
 - `artifact.filename` must be a safe filename in the same directory as the inventory. It must differ from the inventory filename. Bown writes `"candidate.zip"` when it creates the package. During verification, Bown uses the filename in this field.
 - `artifact.size_bytes` gives the final size of the ZIP archive in bytes. It must be a nonzero unsigned integer.
 - `artifact.sha256` gives the SHA-256 digest of the final ZIP archive.
-- `artifact.signed` must be `false`. This schema does not support `true`.
+- `artifact.signed` must be `false`. A detached inventory signature does not change this field or sign the ZIP archive.
 - `executable` must match the destination of one payload file in the ZIP archive exactly. The comparison is case-sensitive.
 - `payload` contains one record for each mapped file. Each record contains `path`, `size_bytes` and `sha256`. The `size_bytes` value must be an unsigned integer. Bown writes the records in ascending ASCII path order.
 - `producer.name` must be `"bown"`.
-- `producer.version` identifies the version of Bown that wrote the inventory. The value must use SemVer format. Bown 0.0.2 writes `"0.0.2"`.
+- `producer.version` identifies the version of Bown that wrote the inventory. The value must use SemVer format. Bown 0.0.3 writes `"0.0.3"`.
 
 Each SHA-256 value must contain exactly 64 lowercase hexadecimal characters. The payload must contain 1 to 1,024 records. Additional files can be empty.
 
 Payload paths must follow the [archive-destination rules](/docs/reference/configuration#archive-destinations). Each path must be unique when Bown ignores ASCII letter case. A file path cannot also be a directory prefix of another path.
 
 Bown writes indented JSON in UTF-8 without a trailing newline. The `producer` object must identify Bown. Bown rejects unknown fields in this object. If the inventory is otherwise valid, `bown verify` accepts different JSON formatting, field order or payload record order.
+
+If you require a publisher signature, keep the exact inventory bytes. Even a change to the indentation invalidates the signature.
 
 The inventory describes the exact set of regular files in the ZIP archive. It contains no paths from the source computer. It does not serve as an update feed.
 
@@ -86,17 +99,21 @@ With the same Bown implementation and dependency lock, the following conditions 
 
 - The staged bytes of each file are identical.
 - Each file has exactly the same destination.
+- The release target is the same.
+- For Linux, the main executable has the same destination.
 
 For identical inventory bytes, the following values must also match.
 
-- The destination of the main executable.
+- The destination of the main executable for Windows.
 - The application name and version.
-- The target.
 - The producer version.
 
-Mapping order and source timestamps do not affect either file.
+Mapping order, source timestamps and source permissions do not affect either file.
 
-For example, you can map one executable to both `Demo.exe` and `bin/Demo.exe`. If you change which copy is the main executable, only the `executable` field in the inventory changes. The ZIP archive bytes stay the same. Both pairs of files pass `bown verify`.
+For example, map one Windows executable to both `Demo.exe` and `bin/Demo.exe`.
+If you change which copy is the main executable, only the `executable` field in the inventory changes.
+The ZIP archive bytes stay the same. For Linux, a change from `demo` to `bin/demo` changes the modes of both copies.
+The ZIP bytes and the archive digest in the inventory also change.
 
 These guarantees apply to packaging. Application builds, future versions of the ZIP library and future timestamped signatures can produce different bytes.
 
@@ -114,10 +131,11 @@ Bown reads the payload in fixed-size chunks. It checks the actual byte counts ag
 
 [bown verify](/docs/reference/verify) checks the structure of the ZIP archive. It compares the archive digest and the contents of each file with the inventory. It does not extract or run the files.
 
-Bown writes fixed timestamps, `0644` permissions and sorted entries. Verification requires regular files but does not require those exact timestamps, permission bits or entry order. It does not repeat the PE structure check from initialization.
+Verification requires regular files and the [Linux modes](#zip-entries) for schema 2.
+It does not require the writer's timestamps or entry order. It does not repeat the PE or ELF structure check from initialization.
 
-Bown does not sign the ZIP archive or the inventory. Anyone who replaces both files can make the digests match. A match cannot identify the publisher or show that the application is safe to run. Test installation and operation separately on each target system.
-
-Distribution through the same untrusted channel does not authenticate either file.
+Bown does not sign the ZIP archive or the inventory. Anyone who replaces both files can make the digests match.
+To check the publisher, require a [detached inventory signature](/docs/reference/verify#publisher-signature) under an independent policy.
+Neither check shows that the application is safe to run. Test installation and operation separately on each target system.
 
 See [Validation records](/docs/validation) for the results of separate packaging and launch tests. Each result applies only to the files and system in that record.

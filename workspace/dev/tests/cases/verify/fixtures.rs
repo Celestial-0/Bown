@@ -1,7 +1,7 @@
-use crate::support::{digest, run_command};
+use crate::support::{Snapshot, digest, executable, snapshot};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Command, Output};
 
 pub(super) struct VerificationFixture {
     pub(super) area: tempfile::TempDir,
@@ -48,48 +48,39 @@ pub(super) fn verification_fixture(payload: &[(&str, &[u8])]) -> VerificationFix
         "payload": entries,
         "producer": { "name": "bown", "version": "0.0.1" },
     });
-    fs::write(
-        &inventory,
-        serde_json::to_vec_pretty(&inventory_value).unwrap(),
-    )
-    .unwrap();
-    VerificationFixture {
+    let fixture = VerificationFixture {
         area,
         unrelated,
         inventory,
         archive,
-    }
+    };
+    write_inventory(&fixture, &inventory_value);
+    fixture
 }
 
 pub(super) fn run_verify(fixture: &VerificationFixture) -> Output {
-    run_command(
-        &["verify", "--inventory", fixture.inventory.to_str().unwrap()],
-        &fixture.unrelated,
-    )
+    run_verify_with(fixture, &[])
 }
 
-pub(super) fn verification_snapshot(fixture: &VerificationFixture) -> Vec<(String, Vec<u8>)> {
-    fn visit(root: &Path, directory: &Path, files: &mut Vec<(String, Vec<u8>)>) {
-        for entry in fs::read_dir(directory).unwrap() {
-            let entry = entry.unwrap();
-            let path = entry.path();
-            let name = path
-                .strip_prefix(root)
-                .unwrap()
-                .to_string_lossy()
-                .into_owned();
-            if entry.file_type().unwrap().is_dir() {
-                files.push((name, Vec::new()));
-                visit(root, &path, files);
-            } else {
-                files.push((name, fs::read(path).unwrap()));
-            }
-        }
-    }
-    let mut files = Vec::new();
-    visit(fixture.area.path(), fixture.area.path(), &mut files);
-    files.sort_by(|left, right| left.0.cmp(&right.0));
-    files
+pub(super) fn run_verify_with(fixture: &VerificationFixture, options: &[&str]) -> Output {
+    Command::new(executable())
+        .args(["verify", "--inventory"])
+        .arg(&fixture.inventory)
+        .args(options)
+        .current_dir(&fixture.unrelated)
+        .output()
+        .expect("run bown verify")
+}
+
+pub(super) fn verification_snapshot(fixture: &VerificationFixture) -> Snapshot {
+    snapshot(fixture.area.path())
+}
+
+pub(super) fn verify_unchanged(fixture: &VerificationFixture, options: &[&str]) -> Output {
+    let before = verification_snapshot(fixture);
+    let result = run_verify_with(fixture, options);
+    assert_eq!(verification_snapshot(fixture), before);
+    result
 }
 
 pub(super) fn read_inventory(fixture: &VerificationFixture) -> serde_json::Value {
@@ -137,10 +128,14 @@ pub(super) fn replace_all(bytes: &mut [u8], from: &[u8], to: &[u8]) {
     }
 }
 
-pub(super) fn assert_verify_failure(fixture: &VerificationFixture, diagnostic: &str) -> Output {
-    let before = verification_snapshot(fixture);
-    assert_eq!(fs::read_dir(&fixture.unrelated).unwrap().count(), 0);
-    let result = run_verify(fixture);
+pub(super) fn assert_verify_success(fixture: &VerificationFixture) {
+    let result = verify_unchanged(fixture, &[]);
+    assert_eq!(result.status.code(), Some(0), "{result:?}");
+    assert!(result.stderr.is_empty(), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stdout).contains("recorded integrity matches"));
+}
+
+pub(super) fn assert_failure_output(result: &Output, diagnostic: &str) {
     assert_eq!(result.status.code(), Some(2), "{result:?}");
     assert!(result.stdout.is_empty(), "{result:?}");
     let stderr = String::from_utf8_lossy(&result.stderr);
@@ -148,13 +143,17 @@ pub(super) fn assert_verify_failure(fixture: &VerificationFixture, diagnostic: &
         stderr.contains(diagnostic),
         "expected {diagnostic:?}, got {stderr}"
     );
-    assert_eq!(verification_snapshot(fixture), before);
+}
+
+pub(super) fn assert_verify_failure(fixture: &VerificationFixture, diagnostic: &str) -> Output {
+    assert_eq!(fs::read_dir(&fixture.unrelated).unwrap().count(), 0);
+    let result = verify_unchanged(fixture, &[]);
+    assert_failure_output(&result, diagnostic);
     assert_eq!(fs::read_dir(&fixture.unrelated).unwrap().count(), 0);
     result
 }
 
-// Independent classic-ZIP fixture offsets, walked by record lengths. Embedded
-// local-header signatures in a payload must never be mistaken for real records.
+// Payloads can contain local-header signatures, so use record lengths to find entries.
 pub(super) struct ZipRecord {
     pub(super) central: usize,
     pub(super) local: usize,

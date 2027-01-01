@@ -14,7 +14,6 @@ fn rejects_crc_failure_and_local_central_metadata_disagreement() {
     write_u32(&mut bytes, record.central + 16, incorrect_crc);
     fs::write(&fixture.archive, bytes).unwrap();
     refresh_archive_record(&fixture);
-    // Payload SHA is correct; matching but incorrect header CRCs must still fail.
     let result = assert_verify_failure(&fixture, "cannot read ZIP payload");
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert!(
@@ -43,8 +42,6 @@ fn rejects_shared_local_headers_before_names_and_genuine_overlapping_payloads() 
     );
     fs::write(&fixture.archive, bytes).unwrap();
     refresh_archive_record(&fixture);
-    // Distinct expected names and valid sizes reach the shared-header guard;
-    // absent that guard, later local/central name agreement would also reject it.
     assert_verify_failure(&fixture, "multiple entries referencing one local header");
 
     let embedded = independent_local_record(b"inner payload");
@@ -66,8 +63,7 @@ fn rejects_shared_local_headers_before_names_and_genuine_overlapping_payloads() 
     );
     fs::write(&fixture.archive, bytes).unwrap();
     refresh_archive_record(&fixture);
-    // Both independent payload sizes, CRCs and SHA values still match. The inner
-    // record lies inside the first payload; signature searching would be unsafe.
+    // Both payloads still pass the size, CRC and digest checks despite the overlap.
     assert_verify_failure(&fixture, "overlapping payload data");
 }
 

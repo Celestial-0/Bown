@@ -5,20 +5,25 @@ description: Check how Bown protects files, prevents overwrites and reports clea
 
 ## Filesystem checks
 
-Before Bown resolves a path to its canonical form, it checks each component for symbolic links and Windows reparse points.
-This check covers the configuration file path from the root, each source path and the parent path of the output.
-Bown checks input files and staged files again when it opens them for reading.
+Use regular files and stable directories under your control. Bown rejects symbolic links and Windows reparse points in the file path and its parent directories.
+These checks apply to the configuration file, source files, staged inputs, inventory and archive.
+They also apply to layout rules, detached signatures, allowed signers and revoked keys.
+Bown checks the parent path of a new output before it stages the result.
 
-On Windows, Bown rejects a reparse point in the final path component when it opens a file for reading.
-While Bown holds the file handle, it denies other processes write and delete access to the file.
+On Windows, Bown checks the open file for reparse points. While it holds the file handle, it denies other processes write and delete access to that file.
 
-As Bown writes each file to the ZIP archive, it compares the size and digest with the values from staging.
-These checks reduce the risk of file substitution. Bown checks path components and opens parent directories in separate operations.
-It does not take an atomic snapshot of all mapped files.
+On Linux and macOS, Bown opens each directory relative to the preceding directory without following symbolic links.
+It opens the final input without waiting for a pipe writer. It rejects pipes and other nonregular files.
+Use a physical path if a directory such as `/tmp` is a symbolic link. You can use `pwd -P` in that directory to find its physical path.
+An open Unix file descriptor does not prevent another process from writing to the file.
 
-Use stable input and output directories under your control.
-Bown cannot prevent a malicious process from changing inputs during packaging or replacing paths between checks.
-A process that runs under the same user account can also change staged files.
+During packaging, Bown compares the size and digest of each file with the values from staging as it writes the ZIP archive.
+During verification, Bown parses the same inventory bytes that it uses for a requested publisher check.
+It keeps the same archive open for both complete digest checks and all entry inspection.
+
+Bown does not take an atomic snapshot of all files. Keep the inputs and directory tree stable throughout each command.
+Another process can replace paths between checks. A process with the same user account can also change staged files.
+The verification result applies only to the bytes that Bown read.
 
 ## Finalizing a new result
 
@@ -28,7 +33,10 @@ A process that runs under the same user account can also change staged files.
 - `bown package` prepares the complete candidate in its staging directory.
 
 After validation, `bown init` moves the configuration file to its final path. `bown package` moves the entire candidate directory.
-Each move is an atomic operation on the same Windows volume. The move fails if the destination already exists.
+Each move is an atomic operation on the same volume or filesystem.
+Windows uses `MoveFileW`. Linux and macOS use an exclusive rename.
+The move fails if the destination exists, even if it is an empty directory.
+If the system cannot prevent replacement, Bown fails the operation. It does not retry with a move that can overwrite the destination.
 
 Bown preserves existing configuration files and output. It leaves the original binaries and resources unchanged.
 Concurrent commands cannot overwrite a result that another command creates. Each command removes only its own staging files.
@@ -83,7 +91,8 @@ The process can stop before Bown tries to remove the temporary files again. Bown
 
 ## Runtime checks
 
-Integrity verification does not show that the application runs. Extract the ZIP archive separately.
+Verification cannot show that the application runs or that it is safe to run.
+If you trust the application, extract the ZIP archive separately. Check the file paths and permissions.
 Test the application in the intended environment.
 
 See [Getting started](/docs/guides/getting-started) for the release candidate procedure.

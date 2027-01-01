@@ -1,8 +1,12 @@
 use super::*;
-use std::fs::{self, OpenOptions};
-use std::os::windows::fs::OpenOptionsExt;
+#[cfg(windows)]
+use crate::native::hold_directory_against_deletion;
+use std::fs;
 
 fn options(area: &std::path::Path) -> InitOptions {
+    #[cfg(not(windows))]
+    fs::write(area.join("app.exe"), crate::test_pe::executable()).unwrap();
+    #[cfg(windows)]
     fs::copy(std::env::current_exe().unwrap(), area.join("app.exe")).unwrap();
     InitOptions {
         config_path: area.join("release.toml"),
@@ -14,6 +18,7 @@ fn options(area: &std::path::Path) -> InitOptions {
     }
 }
 
+#[cfg(windows)]
 #[test]
 fn committed_configuration_survives_real_wrapper_cleanup_failure_and_receipt_drop() {
     let area = tempfile::tempdir().unwrap();
@@ -24,14 +29,7 @@ fn committed_configuration_survives_real_wrapper_cleanup_failure_and_receipt_dro
     let receipt = prepare(options)
         .unwrap()
         .commit_with(|wrapper| {
-            held = Some(
-                OpenOptions::new()
-                    .read(true)
-                    .custom_flags(0x0200_0000)
-                    .share_mode(0x0000_0003)
-                    .open(wrapper)
-                    .unwrap(),
-            );
+            held = Some(hold_directory_against_deletion(wrapper));
         })
         .expect("file commitment succeeds even when wrapper cleanup fails");
     assert_eq!(receipt.config_path, final_path);
@@ -55,6 +53,7 @@ fn committed_configuration_survives_real_wrapper_cleanup_failure_and_receipt_dro
     assert_eq!(fs::read(area.path().join("app.exe")).unwrap(), source);
 }
 
+#[cfg(windows)]
 #[test]
 fn late_configuration_winner_and_abort_failure_preserve_both_native_causes() {
     let area = tempfile::tempdir().unwrap();
@@ -68,14 +67,7 @@ fn late_configuration_winner_and_abort_failure_preserve_both_native_causes() {
     let mut held = None;
     let error = prepared
         .commit_with(|wrapper| {
-            held = Some(
-                OpenOptions::new()
-                    .read(true)
-                    .custom_flags(0x0200_0000)
-                    .share_mode(0x0000_0003)
-                    .open(wrapper)
-                    .unwrap(),
-            );
+            held = Some(hold_directory_against_deletion(wrapper));
             fs::write(&final_path, b"late competing configuration").unwrap();
         })
         .unwrap_err();
@@ -112,4 +104,23 @@ fn late_configuration_winner_and_abort_failure_preserve_both_native_causes() {
         fs::read(final_path).unwrap(),
         b"late competing configuration"
     );
+}
+
+#[test]
+fn late_configuration_winner_survives_and_staging_is_removed() {
+    let area = tempfile::tempdir().unwrap();
+    let options = options(area.path());
+    let destination = options.config_path.clone();
+    let error = prepare(options)
+        .unwrap()
+        .commit_with(|_| {
+            fs::write(&destination, b"winner").unwrap();
+        })
+        .unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<std::io::Error>().unwrap().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read(destination).unwrap(), b"winner");
+    assert_eq!(fs::read_dir(area.path()).unwrap().count(), 2);
 }

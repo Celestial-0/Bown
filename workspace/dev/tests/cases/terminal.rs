@@ -1,53 +1,54 @@
-use crate::support::{assert_no_owned_staging_dirs, fixture, run_command, run_package};
+use crate::support::{
+    PackageFixture, SnapshotEntry, assert_no_owned_staging_dirs, executable, fixture, run_command,
+    run_package, snapshot,
+};
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 fn closed_pipe() -> Stdio {
     let (reader, writer) = io::pipe().unwrap();
-    // Close the sole reader before spawning: no child write can win a race.
+    // Closing the reader after spawn would race the first write.
     drop(reader);
     writer.into()
 }
 
-fn snapshot(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
-    fn visit(root: &Path, directory: &Path, entries: &mut Vec<(PathBuf, Option<Vec<u8>>)>) {
-        for entry in fs::read_dir(directory).unwrap() {
-            let entry = entry.unwrap();
-            let path = entry.path();
-            let relative = path.strip_prefix(root).unwrap().to_path_buf();
-            if entry.file_type().unwrap().is_dir() {
-                entries.push((relative, None));
-                visit(root, &path, entries);
-            } else {
-                entries.push((relative, Some(fs::read(path).unwrap())));
-            }
-        }
-    }
-    let mut entries = Vec::new();
-    visit(root, root, &mut entries);
-    entries.sort();
-    entries
+fn packaged_fixture() -> PackageFixture {
+    let fixture = fixture();
+    let packaged = run_package(&fixture);
+    assert!(packaged.status.success(), "{packaged:?}");
+    fixture
+}
+
+fn run_with_streams(
+    fixture: &PackageFixture,
+    args: &[&str],
+    stdout: Stdio,
+    stderr: Stdio,
+) -> Output {
+    Command::new(executable())
+        .args(args)
+        .current_dir(&fixture.unrelated)
+        .stdout(stdout)
+        .stderr(stderr)
+        .output()
+        .unwrap()
 }
 
 #[test]
 fn closed_stdout_after_verification_returns_controlled_failure_without_mutation() {
-    let fixture = fixture();
-    let packaged = run_package(&fixture);
-    assert!(packaged.status.success(), "{packaged:?}");
+    let fixture = packaged_fixture();
     let before = snapshot(fixture.area.path());
-    let result = Command::new(crate::support::executable())
-        .args([
+    let result = run_with_streams(
+        &fixture,
+        &[
             "verify",
             "--inventory",
             fixture.output.join("inventory.json").to_str().unwrap(),
-        ])
-        .current_dir(&fixture.unrelated)
-        .stdout(closed_pipe())
-        .stderr(Stdio::piped())
-        .output()
-        .unwrap();
+        ],
+        closed_pipe(),
+        Stdio::piped(),
+    );
 
     assert_eq!(result.status.code(), Some(2), "{result:?}");
     assert!(result.stdout.is_empty(), "{result:?}");
@@ -63,9 +64,7 @@ fn closed_stdout_after_verification_returns_controlled_failure_without_mutation(
 
 #[test]
 fn closed_stderr_on_operation_failure_preserves_controlled_status_and_candidate() {
-    let fixture = fixture();
-    let packaged = run_package(&fixture);
-    assert!(packaged.status.success(), "{packaged:?}");
+    let fixture = packaged_fixture();
     let before = snapshot(fixture.area.path());
     let missing = fixture.output.join("missing.json");
     let arguments = ["verify", "--inventory", missing.to_str().unwrap()];
@@ -75,34 +74,21 @@ fn closed_stderr_on_operation_failure_preserves_controlled_status_and_candidate(
     assert!(diagnostic.contains("inventory"), "{diagnostic}");
     assert!(diagnostic.contains("missing.json"), "{diagnostic}");
 
-    let result = Command::new(crate::support::executable())
-        .args(arguments)
-        .current_dir(&fixture.unrelated)
-        .stdout(Stdio::piped())
-        .stderr(closed_pipe())
-        .output()
-        .unwrap();
+    let result = run_with_streams(&fixture, &arguments, Stdio::piped(), closed_pipe());
 
     // Panic output is unavailable with stderr closed; exact status catches 101.
     assert_eq!(result.status.code(), Some(2), "{result:?}");
     assert!(result.stdout.is_empty(), "{result:?}");
-    assert!(!String::from_utf8_lossy(&result.stdout).contains("panicked"));
     assert_eq!(snapshot(fixture.area.path()), before);
 }
 
 #[test]
 fn closed_stderr_on_argument_failure_preserves_controlled_status_and_candidate() {
-    let fixture = fixture();
-    let packaged = run_package(&fixture);
-    assert!(packaged.status.success(), "{packaged:?}");
+    let fixture = packaged_fixture();
     let before = snapshot(fixture.area.path());
-    for arguments in [
-        vec!["unsupported"],
-        vec!["verify"],
-        vec!["init"],
-        Vec::new(),
-    ] {
-        let control = run_command(&arguments, &fixture.unrelated);
+    let cases: &[&[&str]] = &[&["unsupported"], &["verify"], &["init"], &[]];
+    for &arguments in cases {
+        let control = run_command(arguments, &fixture.unrelated);
         assert_eq!(control.status.code(), Some(2), "{control:?}");
         assert!(control.stdout.is_empty(), "{control:?}");
         assert!(
@@ -110,13 +96,7 @@ fn closed_stderr_on_argument_failure_preserves_controlled_status_and_candidate()
             "{control:?}"
         );
 
-        let result = Command::new(crate::support::executable())
-            .args(&arguments)
-            .current_dir(&fixture.unrelated)
-            .stdout(Stdio::piped())
-            .stderr(closed_pipe())
-            .output()
-            .unwrap();
+        let result = run_with_streams(&fixture, arguments, Stdio::piped(), closed_pipe());
 
         assert_eq!(result.status.code(), Some(2), "{arguments:?}: {result:?}");
         assert!(result.stdout.is_empty(), "{result:?}");
@@ -128,28 +108,23 @@ fn closed_stderr_on_argument_failure_preserves_controlled_status_and_candidate()
 fn closed_stdout_on_explicit_help_and_version_returns_controlled_failure() {
     let fixture = fixture();
     let before = snapshot(fixture.area.path());
-    for arguments in [
-        vec!["--help"],
-        vec!["-h"],
-        vec!["--version"],
-        vec!["-V"],
-        vec!["help"],
-        vec!["init", "--help"],
-        vec!["package", "--help"],
-        vec!["verify", "--help"],
-    ] {
-        let control = run_command(&arguments, &fixture.unrelated);
+    let cases: &[&[&str]] = &[
+        &["--help"],
+        &["-h"],
+        &["--version"],
+        &["-V"],
+        &["help"],
+        &["init", "--help"],
+        &["package", "--help"],
+        &["verify", "--help"],
+    ];
+    for &arguments in cases {
+        let control = run_command(arguments, &fixture.unrelated);
         assert!(control.status.success(), "{arguments:?}: {control:?}");
         assert!(!control.stdout.is_empty(), "{control:?}");
         assert!(control.stderr.is_empty(), "{control:?}");
 
-        let result = Command::new(crate::support::executable())
-            .args(&arguments)
-            .current_dir(&fixture.unrelated)
-            .stdout(closed_pipe())
-            .stderr(Stdio::piped())
-            .output()
-            .unwrap();
+        let result = run_with_streams(&fixture, arguments, closed_pipe(), Stdio::piped());
 
         assert_eq!(result.status.code(), Some(2), "{arguments:?}: {result:?}");
         assert!(result.stdout.is_empty(), "{result:?}");
@@ -162,26 +137,19 @@ fn closed_stdout_on_explicit_help_and_version_returns_controlled_failure() {
 
 #[test]
 fn both_closed_streams_preserve_controlled_status_without_recursive_diagnostics() {
-    let fixture = fixture();
-    let packaged = run_package(&fixture);
-    assert!(packaged.status.success(), "{packaged:?}");
+    let fixture = packaged_fixture();
     let before = snapshot(fixture.area.path());
     let inventory = fixture.output.join("inventory.json");
     let missing = fixture.output.join("missing.json");
-    for arguments in [
-        vec!["verify", "--inventory", inventory.to_str().unwrap()],
-        vec!["verify", "--inventory", missing.to_str().unwrap()],
-        vec!["unsupported"],
-        vec!["--help"],
-        vec!["--version"],
-    ] {
-        let result = Command::new(crate::support::executable())
-            .args(&arguments)
-            .current_dir(&fixture.unrelated)
-            .stdout(closed_pipe())
-            .stderr(closed_pipe())
-            .output()
-            .unwrap();
+    let cases: &[&[&str]] = &[
+        &["verify", "--inventory", inventory.to_str().unwrap()],
+        &["verify", "--inventory", missing.to_str().unwrap()],
+        &["unsupported"],
+        &["--help"],
+        &["--version"],
+    ];
+    for &arguments in cases {
+        let result = run_with_streams(&fixture, arguments, closed_pipe(), closed_pipe());
 
         assert_eq!(result.status.code(), Some(2), "{arguments:?}: {result:?}");
         assert_eq!(snapshot(fixture.area.path()), before);
@@ -190,25 +158,18 @@ fn both_closed_streams_preserve_controlled_status_without_recursive_diagnostics(
 
 #[test]
 fn unused_closed_stderr_does_not_fail_successful_verification_or_help() {
-    let fixture = fixture();
-    let packaged = run_package(&fixture);
-    assert!(packaged.status.success(), "{packaged:?}");
+    let fixture = packaged_fixture();
     let before = snapshot(fixture.area.path());
     let inventory = fixture.output.join("inventory.json");
-    for arguments in [
-        vec!["verify", "--inventory", inventory.to_str().unwrap()],
-        vec!["--help"],
-        vec!["--version"],
-    ] {
-        let control = run_command(&arguments, &fixture.unrelated);
+    let cases: &[&[&str]] = &[
+        &["verify", "--inventory", inventory.to_str().unwrap()],
+        &["--help"],
+        &["--version"],
+    ];
+    for &arguments in cases {
+        let control = run_command(arguments, &fixture.unrelated);
         assert!(control.status.success(), "{control:?}");
-        let result = Command::new(crate::support::executable())
-            .args(&arguments)
-            .current_dir(&fixture.unrelated)
-            .stdout(Stdio::piped())
-            .stderr(closed_pipe())
-            .output()
-            .unwrap();
+        let result = run_with_streams(&fixture, arguments, Stdio::piped(), closed_pipe());
 
         assert!(result.status.success(), "{arguments:?}: {result:?}");
         assert_eq!(result.stdout, control.stdout);
@@ -220,10 +181,10 @@ fn unused_closed_stderr_does_not_fail_successful_verification_or_help() {
 fn closed_stdout_after_initialization_keeps_the_usable_committed_configuration() {
     let fixture = fixture();
     let mut expected = snapshot(fixture.area.path());
-    // The diagnostic names the resolved file even if the caller includes `.`.
     let config = fixture.project.join(".").join("created-release.toml");
-    let result = Command::new(crate::support::executable())
-        .args([
+    let result = run_with_streams(
+        &fixture,
+        &[
             "init",
             "--config",
             config.to_str().unwrap(),
@@ -235,12 +196,10 @@ fn closed_stdout_after_initialization_keeps_the_usable_committed_configuration()
             "release build/fixture café.exe",
             "--destination",
             "Committed.exe",
-        ])
-        .current_dir(&fixture.unrelated)
-        .stdout(closed_pipe())
-        .stderr(Stdio::piped())
-        .output()
-        .unwrap();
+        ],
+        closed_pipe(),
+        Stdio::piped(),
+    );
 
     assert_eq!(result.status.code(), Some(2), "{result:?}");
     let diagnostic = String::from_utf8_lossy(&result.stderr);
@@ -255,7 +214,7 @@ fn closed_stdout_after_initialization_keeps_the_usable_committed_configuration()
     }
     expected.push((
         config.strip_prefix(fixture.area.path()).unwrap().into(),
-        Some(fs::read(&config).unwrap()),
+        SnapshotEntry::File(fs::read(&config).unwrap()),
     ));
     expected.sort();
     assert_eq!(snapshot(fixture.area.path()), expected);
@@ -278,19 +237,18 @@ fn closed_stdout_after_initialization_keeps_the_usable_committed_configuration()
 fn closed_stdout_after_packaging_keeps_the_complete_verifiable_candidate() {
     let fixture = fixture();
     let mut expected = snapshot(fixture.area.path());
-    let result = Command::new(crate::support::executable())
-        .args([
+    let result = run_with_streams(
+        &fixture,
+        &[
             "package",
             "--config",
             fixture.config.to_str().unwrap(),
             "--output",
             fixture.output.to_str().unwrap(),
-        ])
-        .current_dir(&fixture.unrelated)
-        .stdout(closed_pipe())
-        .stderr(Stdio::piped())
-        .output()
-        .unwrap();
+        ],
+        closed_pipe(),
+        Stdio::piped(),
+    );
 
     assert_eq!(result.status.code(), Some(2), "{result:?}");
     let diagnostic = String::from_utf8_lossy(&result.stderr);
@@ -304,13 +262,13 @@ fn closed_stdout_after_packaging_keeps_the_complete_verifiable_candidate() {
             .strip_prefix(fixture.area.path())
             .unwrap()
             .into(),
-        None,
+        SnapshotEntry::Directory,
     ));
     for filename in ["candidate.zip", "inventory.json"] {
         let path = fixture.output.join(filename);
         expected.push((
             path.strip_prefix(fixture.area.path()).unwrap().into(),
-            Some(fs::read(&path).unwrap()),
+            SnapshotEntry::File(fs::read(&path).unwrap()),
         ));
     }
     expected.sort();

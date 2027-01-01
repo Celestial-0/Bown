@@ -4,14 +4,11 @@ import { Pause, Play } from "lucide-react";
 import Link from "next/link";
 import { type PointerEvent, useRef, useState } from "react";
 
-// Five symmetric 5-bar cadence groups centered on x = 300.
 const CADENCE_X = [
   59, 75, 83, 101, 109, 167, 183, 191, 209, 217, 275, 291, 300, 317, 325, 383,
   399, 407, 425, 433, 491, 507, 515, 533, 541,
 ];
 
-// Exact mathematical intersections of cadence lines with the primary cubic curve:
-// M 0 180 C 100 112, 200 112, 300 180 S 500 248, 600 180
 const NODES = [
   { cx: 109, cy: 132.8 },
   { cx: 209, cy: 136.9 },
@@ -20,9 +17,7 @@ const NODES = [
   { cx: 507, cy: 223.6 },
 ];
 
-// Exact y(x) on the primary harmonic Bezier:
-// x in [0, 300]: y = 180 - 204 * t * (1 - t), t = x / 300
-// x in [300, 600]: y = 180 + 204 * t * (1 - t), t = (x - 300) / 300
+// The cubic's control points sit 68 units from the baseline, giving 3 × 68 = 204.
 function primaryWaveY(x: number): number {
   const clamped = Math.max(0, Math.min(600, x));
   if (clamped <= 300) {
@@ -124,7 +119,6 @@ export function SignalLattice() {
             </mask>
           </defs>
 
-          {/* Corner architectural registration hairlines */}
           <g
             className="opacity-35 transition-opacity duration-200 ease-out group-hover/art:opacity-65 group-focus/art:opacity-65 group-focus-visible/art:opacity-65"
             stroke="currentColor"
@@ -135,7 +129,6 @@ export function SignalLattice() {
             <path d="M576 344H584V336" strokeWidth="1" />
           </g>
 
-          {/* Quiet rhythmic barcode cadence echoing the Bown mark */}
           <g
             className="opacity-14 transition-opacity duration-200 ease-out group-hover/art:opacity-5 group-focus/art:opacity-5 group-focus-visible/art:opacity-5"
             mask="url(#bown-bars-v-mask)"
@@ -153,7 +146,6 @@ export function SignalLattice() {
             ))}
           </g>
 
-          {/* Baseline reference axis */}
           <line
             className="opacity-20"
             stroke="currentColor"
@@ -165,7 +157,6 @@ export function SignalLattice() {
             y2="180"
           />
 
-          {/* Three calm harmonic curves (secondary + primary) */}
           <g mask="url(#bown-cadence-mask)" stroke="currentColor">
             <path
               className="opacity-24 transition-opacity duration-200 ease-out group-hover/art:opacity-55 group-focus/art:opacity-55 group-focus-visible/art:opacity-55"
@@ -184,7 +175,6 @@ export function SignalLattice() {
             />
           </g>
 
-          {/* Micro-animated precision signal trace along the primary harmonic */}
           <g mask="url(#bown-cadence-mask)">
             <path
               className="animate-signal-flow stroke-primary opacity-90 motion-reduce:animate-none"
@@ -206,7 +196,6 @@ export function SignalLattice() {
             />
           </g>
 
-          {/* Center origin reticle */}
           <circle
             className="origin-center transform-fill stroke-primary opacity-28 transition-[opacity,transform] duration-200 ease-out group-hover/art:scale-120 group-hover/art:opacity-75 group-focus/art:scale-120 group-focus/art:opacity-75 group-focus-visible/art:scale-120 group-focus-visible/art:opacity-75 motion-reduce:transform-none"
             cx="300"
@@ -215,7 +204,6 @@ export function SignalLattice() {
             strokeWidth="1"
           />
 
-          {/* Exact harmonic intersection nodes */}
           <g>
             {NODES.map((node, index) => (
               <circle
@@ -232,7 +220,6 @@ export function SignalLattice() {
             ))}
           </g>
 
-          {/* Pointer-tracked curve probe (zero React re-renders per frame) */}
           <g
             className="pointer-events-none opacity-0 transition-opacity duration-120 ease-out data-[active=true]:opacity-100 motion-reduce:hidden"
             data-active="false"

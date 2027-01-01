@@ -1,9 +1,18 @@
-//! Bounded content capture and hashing; callers retain native resource ownership.
-
 use crate::contract::MAX_PAYLOAD_FILE_BYTES;
 use anyhow::{Context, ensure};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Seek, SeekFrom, Write};
+
+/// Start with an empty buffer. Read and UTF-8 errors take precedence over the size limit.
+pub(crate) fn read_document<R: Read, T>(
+    reader: R,
+    limit: u64,
+    mut buffer: T,
+    read: fn(&mut std::io::Take<R>, &mut T) -> std::io::Result<usize>,
+) -> std::io::Result<Option<T>> {
+    let count = read(&mut reader.take(limit.saturating_add(1)), &mut buffer)?;
+    Ok((count as u64 <= limit).then_some(buffer))
+}
 
 #[derive(Debug)]
 pub(crate) struct Measurement {
@@ -33,7 +42,7 @@ pub(crate) fn capture_payload(
     Ok(measured)
 }
 
-/// Copies and measures actual bytes, reading at most one byte beyond the bound.
+/// Reads at most one byte past the limit to detect excess input.
 pub(crate) fn copy_measured(
     mut reader: impl Read,
     mut writer: impl Write,
@@ -41,7 +50,12 @@ pub(crate) fn copy_measured(
 ) -> anyhow::Result<Measurement> {
     let mut digest = Sha256::new();
     let mut total = 0_u64;
-    let mut buffer = [0_u8; 64 * 1024];
+    // Avoid clearing 64 KiB for each small entry.
+    let buffer: &mut [u8] = if limit < 4096 {
+        &mut [0; 4096]
+    } else {
+        &mut [0; 64 * 1024]
+    };
     loop {
         let capacity = limit
             .saturating_sub(total)
@@ -76,6 +90,21 @@ pub(crate) fn hash_reader(mut reader: impl Read + Seek, limit: u64) -> anyhow::R
 mod tests {
     use super::*;
     use std::io::{self, Cursor};
+
+    #[test]
+    fn documents_accept_exact_limits_and_consume_only_one_excess_byte() {
+        for limit in [64 * 1024, 1024 * 1024] {
+            let mut data = vec![0xff; limit as usize];
+            let exact = read_document(&data[..], limit, Vec::new(), Read::read_to_end).unwrap();
+            assert!(exact.as_deref() == Some(data.as_slice()));
+
+            data.extend_from_slice(b"xy");
+            let mut input = Cursor::new(data);
+            let over = read_document(&mut input, limit, Vec::new(), Read::read_to_end).unwrap();
+            assert!(over.is_none());
+            assert_eq!(input.position(), limit + 1);
+        }
+    }
 
     struct InterruptedShortRead {
         bytes: Cursor<&'static [u8]>,
@@ -120,12 +149,14 @@ mod tests {
             measured.sha256,
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
-        let mut source = Cursor::new(b"abcd and never consumed");
-        let mut written = Vec::new();
-        let error = copy_measured(&mut source, &mut written, 3).unwrap_err();
-        assert!(error.to_string().contains("size bound"));
-        assert_eq!(source.position(), 4);
-        assert!(written.len() <= 3);
+        for limit in [3, 4095, 4096, 64 * 1024] {
+            let mut source = Cursor::new(vec![b'x'; limit + 2]);
+            let mut written = Vec::new();
+            let error = copy_measured(&mut source, &mut written, limit as u64).unwrap_err();
+            assert!(error.to_string().contains("size bound"));
+            assert_eq!(source.position(), limit as u64 + 1);
+            assert!(written.len() <= limit);
+        }
     }
 
     #[test]
