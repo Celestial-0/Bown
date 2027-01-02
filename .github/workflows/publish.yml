@@ -1,0 +1,158 @@
+name: Publish bown
+run-name: >-
+  ${{ (github.event_name == 'release' || inputs.publish) && 'Publish' || 'Rehearse' }}
+  bown ${{ github.event.release.tag_name || inputs.tag }}
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published stable GitHub release (vX.Y.Z)
+        type: string
+        required: true
+      publish:
+        description: Publish this existing stable release if it is missing from crates.io
+        type: boolean
+        default: false
+
+concurrency:
+  group: bown-crates-io-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  BOWN_RELEASE_ID: ${{ github.event.release.id }}
+
+jobs:
+  inspect:
+    name: Verify the release and registry
+    if: >-
+      github.repository == 'Celestial-0/Bown' && github.repository_owner_id == '156834902' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'release' && !github.event.release.draft && !github.event.release.prerelease))
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      control: ${{ steps.control.outputs.commit }}
+      commit: ${{ steps.inspect.outputs.commit }}
+      snapshot: ${{ steps.inspect.outputs.snapshot }}
+      registered: ${{ steps.inspect.outputs.registered }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: control
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s .github/release
+      - id: inspect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: python3 -I .github/release/release.py inspect "$RELEASE_TAG"
+
+  windows:
+    needs: inspect
+    uses: ./.github/workflows/windows.yml
+    with:
+      ref: ${{ needs.inspect.outputs.commit }}
+
+  unix:
+    needs: inspect
+    uses: ./.github/workflows/unix.yml
+    with:
+      ref: ${{ needs.inspect.outputs.commit }}
+
+  documentation:
+    needs: inspect
+    uses: ./.github/workflows/documentation.yml
+    with:
+      ref: ${{ needs.inspect.outputs.commit }}
+
+  rehearse:
+    name: Reproduce the signed crate
+    needs: inspect
+    runs-on: windows-2025
+    timeout-minutes: 30
+    outputs:
+      tested: ${{ steps.rehearse.outputs.tested }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.inspect.outputs.control }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
+        with:
+          just-version: '1.59.0'
+      - id: rehearse
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BOWN_SNAPSHOT: ${{ needs.inspect.outputs.snapshot }}
+        run: python -I .github/release/release.py rehearse
+
+  publish:
+    name: Upload bown to crates.io
+    needs: [inspect, windows, unix, documentation, rehearse]
+    if: >-
+      success() && (github.event_name == 'release' || inputs.publish == true) &&
+      needs.windows.result == 'success' && needs.unix.result == 'success' &&
+      needs.documentation.result == 'success' && needs.rehearse.result == 'success' &&
+      needs.inspect.outputs.registered == 'false' && needs.rehearse.outputs.tested != '' &&
+      needs.rehearse.outputs.tested == needs.inspect.outputs.snapshot
+    runs-on: windows-2025
+    timeout-minutes: 20
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      BOWN_SNAPSHOT: ${{ needs.rehearse.outputs.tested }}
+      BOWN_PUBLISH: ${{ inputs.publish && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.inspect.outputs.control }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Rebuild the signed package in a clean checkout
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -I .github/release/release.py prepare
+      - name: Authenticate with crates.io
+        if: steps.prepare.outputs.upload == 'true'
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Recheck the release and publish only bown
+        if: steps.prepare.outputs.upload == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: python -I .github/release/release.py upload
+
+  verify:
+    name: Verify the crates.io download and installed CLI
+    needs: [inspect, publish]
+    if: >-
+      !cancelled() && needs.inspect.result == 'success' &&
+      (needs.inspect.outputs.registered == 'true' || needs.publish.result == 'success')
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.inspect.outputs.control }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
+        with:
+          just-version: '1.59.0'
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          BOWN_SNAPSHOT: ${{ needs.inspect.outputs.snapshot }}
+        run: python -I .github/release/release.py verify

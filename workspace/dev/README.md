@@ -69,6 +69,60 @@ on crates.io. The recipe uses the locked dependencies. Cargo may need network
 access. The recipe always passes `--dry-run`, so Cargo stops before the
 upload. No recipe publishes a crate.
 
+## Automated crate publication
+
+The GitHub Actions `Publish bown` workflow checks a signed stable GitHub
+Release before it can upload `bown`. Draft releases and prereleases do not
+publish. The workflow also checks that `SHA256SUMS`, the GitHub crate asset and
+the package that Cargo builds from a fresh checkout all match the digest in the
+signed annotated tag. It repeats the Windows, Linux, macOS and documentation
+checks on the exact tag commit.
+
+1. Make a signed version commit and an annotated `vX.Y.Z` tag. Put the
+   `bown-X.Y.Z.crate` SHA-256 in the signed tag message. Add the same crate and
+   `SHA256SUMS` file to a stable GitHub Release. Keep the Cargo version, manual
+   version and release name in agreement.
+2. Publish that GitHub Release. For a new stable release, GitHub starts the
+   workflow automatically. To work with the existing `v0.0.3` release, dispatch
+   `Publish bown` from the current `main` branch. Set `tag` to `v0.0.3`.
+3. Leave `publish` false for an upload-free check. The workflow verifies the
+   tag, both Git signatures, all release files, and any existing crates.io
+   entry. It runs the four CI gates. On Windows it reproduces and installs the
+   package, runs the CLI acceptance suite and checks the Rust example. Cargo
+   runs its locked publication check with `--dry-run`.
+4. Review that run. To publish a version that is absent from crates.io, dispatch
+   the same tag again and set `publish` to true. The protected `crates-io`
+   environment restricts deployment to `main` and `v*.*.*` release tags. Only
+   this publication job requests the GitHub OIDC token. The official crates.io
+   action exchanges it for a temporary token. The workflow does not store a
+   long-lived crates.io token.
+5. Let the workflow check the sparse index, download the exact crate, install
+   that version to a fresh root and run `just test-cli` with `BOWN_EXE` set to
+   that installed executable. Read the `Upload bown to crates.io` and `Verify
+   the crates.io download and installed CLI` job summaries separately.
+
+If the registry already lists the version, the workflow skips authentication
+and upload only after it verifies that the version is not yanked and that the
+index and download match the signed SHA-256. It still repeats the four CI gates
+and the isolated installation check. A retry therefore cannot replace a crate.
+If upload succeeds but registry verification is not ready, wait for the index
+entry. Then dispatch the same tag again with `publish` false. This repeats the
+checks and the installed-CLI test. If Cargo reports that a competing upload
+already completed, the workflow skips a second upload only after it verifies
+the existing index and download. Stop if the version is yanked or if the
+registry or GitHub bytes differ from the tag.
+
+To stop future uploads, disable the workflow in GitHub Actions and remove the
+Trusted Publisher entry for `bown` from crates.io. Cancel any pending runs. The
+active version-tag rules allow repository administrators to create `v*` tags
+and prevent users without bypass permission from changing or deleting them.
+
+On `v0.0.3`, the local no-upload run passed 131 CLI cases. The local retry test
+installed the existing `v0.0.2` crate and passed 95 CLI cases. Both runs used
+the registry download. They did not use a crates.io token. To publish
+`bown 0.0.3`, dispatch the workflow with `tag=v0.0.3` and `publish=true` after
+this workflow is pushed to `main`.
+
 ## Check a GPUI fixture
 
 Build the [Windows fixture](../../fixtures/windows-gpui-fixture/README.md)
