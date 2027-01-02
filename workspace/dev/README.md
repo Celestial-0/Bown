@@ -117,11 +117,25 @@ Trusted Publisher entry for `bown` from crates.io. Cancel any pending runs. The
 active version-tag rules allow repository administrators to create `v*` tags
 and prevent users without bypass permission from changing or deleting them.
 
-On `v0.0.3`, the local no-upload run passed 131 CLI cases. The local retry test
-installed the existing `v0.0.2` crate and passed 95 CLI cases. Both runs used
-the registry download. They did not use a crates.io token. To publish
-`bown 0.0.3`, dispatch the workflow with `tag=v0.0.3` and `publish=true` after
-this workflow is pushed to `main`.
+## Publication record
+
+The GitHub workflow published `bown 0.0.3` to crates.io on 2027-01-02.
+[Run 53275142356](https://github.com/Celestial-0/Bown/actions/runs/53275142356)
+used the signed `v0.0.3` tag. Windows, Ubuntu, macOS and documentation checks
+passed. The Windows run reproduced the 31-file crate and passed all 131 CLI
+acceptance tests. The upload used a temporary crates.io OIDC token. The
+[crates.io record](https://crates.io/api/v1/crates/bown/0.0.3) identifies the
+GitHub workflow run. The signed crate SHA-256 is
+`e7a9507a7d38e8778c32d0e81ecb4bd8c776b8447990eeb900e70e604abef3f0`.
+
+The [upload-free repeat in run 53276217569](https://github.com/Celestial-0/Bown/actions/runs/53276217569)
+used `publish=false`. It repeated the checks, installed the published crate
+and passed all 131 CLI tests. The upload job was skipped. The retry required no
+publishing token.
+
+The intended release `v0.0.3` is now published. No later version has been
+selected. For a future stable release, use a new versioned tag and release
+assets. Do not change or reuse a published version.
 
 ## Check a GPUI fixture
 
